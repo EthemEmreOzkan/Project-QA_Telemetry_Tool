@@ -39,11 +39,14 @@ type SessionDetailScreenProps = NativeStackScreenProps<
   typeof ROUTES.SESSION_DETAIL
 >;
 
+const FPS_GAUGE_MAX = 90;
+
 function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
   const { sessionId } = route.params;
   const { getAccessToken } = useAuth();
   const {
     sessions,
+    projects,
     appSettings,
     getSessionById,
     editSession,
@@ -87,7 +90,9 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
     );
   }
 
+  const currentSession = session;
   const currentSessionId = session.id;
+  const isWin = session.result === 'WIN';
 
   async function handleSavePress() {
     if (isSaving || isSyncing) {
@@ -122,10 +127,21 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
       return;
     }
 
-    if (!appSettings.googleSheetId.trim()) {
+    const projectKey = currentSession.gameName.trim().toLowerCase();
+    const matchedProject = projects.find(
+      item => item.name.trim().toLowerCase() === projectKey,
+    );
+    const targetSheetId =
+      matchedProject?.googleSheetId.trim() || appSettings.googleSheetId.trim();
+
+    if (!targetSheetId) {
       setErrorMessage(STRINGS.sheets.missingSheetIdError);
       return;
     }
+
+    const projectSessions = sessions.filter(
+      item => item.gameName.trim().toLowerCase() === projectKey,
+    );
 
     setErrorMessage(null);
     setSyncMessage(null);
@@ -133,18 +149,21 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
 
     try {
       const accessToken = await getAccessToken();
-      const result = await syncSessionsToSheet({
-        spreadsheetId: appSettings.googleSheetId,
+      const syncResult = await syncSessionsToSheet({
+        spreadsheetId: targetSheetId,
         accessToken,
-        sessions,
+        sessions: projectSessions,
+        projectName: currentSession.gameName,
       });
-      const pendingIds = sessions
+      const pendingIds = projectSessions
         .filter(item => !item.isSynced)
         .map(item => item.id);
       await markSessionsAsSynced(
         pendingIds.length > 0 ? pendingIds : [currentSessionId],
       );
-      setSyncMessage(`${result.syncedCount} ${STRINGS.sheets.syncSuccessSuffix}`);
+      setSyncMessage(
+        `"${syncResult.sheetTitle}" -> ${syncResult.syncedCount} ${STRINGS.sheets.syncSuccessSuffix}`,
+      );
     } catch (syncFailure) {
       const message =
         syncFailure instanceof Error
@@ -190,22 +209,56 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.scrollContent}>
           <View style={styles.metaCard}>
-            <Text style={styles.gameTitle}>{session.gameName}</Text>
-            <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>
-                {STRINGS.sessionDetail.createdAtLabel}:{' '}
-                {formatSessionDate(session.createdAt)}
-              </Text>
-              <View
-                style={[
-                  styles.syncBadge,
-                  session.isSynced ? styles.syncedBadge : styles.pendingBadge,
-                ]}>
-                <Text style={styles.syncBadgeText}>
-                  {session.isSynced
-                    ? STRINGS.sessions.syncedBadge
-                    : STRINGS.sessions.pendingBadge}
+            <View
+              style={[
+                styles.metaTopBar,
+                isWin ? styles.winTopBar : styles.loseTopBar,
+              ]}
+            />
+            <View style={styles.metaContent}>
+              <View style={styles.metaTitleRow}>
+                <View style={styles.metaTitleBlock}>
+                  <Text style={styles.gameTitle}>{session.gameName}</Text>
+                  <Text style={styles.levelSubtitle}>{session.levelName}</Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.resultPill,
+                    isWin ? styles.winPill : styles.losePill,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.resultPillText,
+                      isWin ? styles.winPillText : styles.losePillText,
+                    ]}>
+                    {session.result}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.metaRow}>
+                <Text style={styles.metaLabel}>
+                  {STRINGS.sessionDetail.createdAtLabel}:{' '}
+                  {formatSessionDate(session.createdAt)}
                 </Text>
+                <View
+                  style={[
+                    styles.syncBadge,
+                    session.isSynced ? styles.syncedBadge : styles.pendingBadge,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.syncBadgeText,
+                      session.isSynced
+                        ? styles.syncedBadgeText
+                        : styles.pendingBadgeText,
+                    ]}>
+                    {session.isSynced
+                      ? STRINGS.sessions.syncedBadge
+                      : STRINGS.sessions.pendingBadge}
+                  </Text>
+                </View>
               </View>
             </View>
           </View>
@@ -224,7 +277,21 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
                 label={STRINGS.sessionDetail.avgFpsLabel}
                 value={session.avgFps.toFixed(1)}
                 unit={STRINGS.dashboard.fpsUnit}
+                progress={session.avgFps / FPS_GAUGE_MAX}
                 tone="success"
+              />
+            </View>
+
+            <View style={styles.metricsRow}>
+              <MetricCard
+                label={STRINGS.sessionDetail.dropsLabel}
+                value={`${session.droppedFrames}`}
+                tone={session.droppedFrames > 0 ? 'warning' : 'success'}
+              />
+              <MetricCard
+                label={STRINGS.sessionDetail.avgRamLabel}
+                value={`${session.avgRamMb}`}
+                unit={STRINGS.dashboard.ramUnit}
               />
             </View>
 
@@ -239,19 +306,6 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
                 value={session.maxTempC.toFixed(1)}
                 unit={STRINGS.dashboard.tempUnit}
                 tone="warning"
-              />
-            </View>
-
-            <View style={styles.metricsRow}>
-              <MetricCard
-                label={STRINGS.sessionDetail.avgRamLabel}
-                value={`${session.avgRamMb}`}
-                unit={STRINGS.dashboard.ramUnit}
-              />
-              <MetricCard
-                label={STRINGS.sessionDetail.dropsLabel}
-                value={`${session.droppedFrames}`}
-                tone={session.droppedFrames > 0 ? 'warning' : 'success'}
               />
             </View>
           </View>
@@ -271,7 +325,7 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
                 placeholder={STRINGS.sessionDetail.levelNamePlaceholder}
                 placeholderTextColor={COLORS.textMuted}
                 autoCapitalize="sentences"
-                editable={!isSaving}
+                editable={!isSaving && !isSyncing}
                 style={styles.input}
               />
             </View>
@@ -283,7 +337,7 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
               <ResultToggle
                 value={result}
                 onChange={setResult}
-                disabled={isSaving}
+                disabled={isSaving || isSyncing}
               />
             </View>
 
@@ -300,7 +354,7 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
                 multiline
                 numberOfLines={4}
                 textAlignVertical="top"
-                editable={!isSaving}
+                editable={!isSaving && !isSyncing}
                 style={[styles.input, styles.notesInput]}
               />
             </View>
@@ -386,13 +440,65 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: BORDER_RADII.md,
+    overflow: 'hidden',
+  },
+  metaTopBar: {
+    height: 4,
+  },
+  winTopBar: {
+    backgroundColor: COLORS.success,
+  },
+  loseTopBar: {
+    backgroundColor: COLORS.danger,
+  },
+  metaContent: {
     padding: SPACING.lg,
     gap: SPACING.sm,
   },
+  metaTitleRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: SPACING.sm,
+  },
+  metaTitleBlock: {
+    flex: 1,
+    gap: 2,
+  },
   gameTitle: {
     fontSize: FONT_SIZES.xl,
-    fontWeight: '700',
+    fontWeight: '800',
     color: COLORS.textPrimary,
+  },
+  levelSubtitle: {
+    fontSize: FONT_SIZES.sm,
+    fontWeight: '700',
+    color: COLORS.accent,
+  },
+  resultPill: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.xs,
+    borderRadius: BORDER_RADII.full,
+    borderWidth: 1,
+  },
+  winPill: {
+    backgroundColor: COLORS.successMuted,
+    borderColor: COLORS.success,
+  },
+  losePill: {
+    backgroundColor: COLORS.dangerMuted,
+    borderColor: COLORS.danger,
+  },
+  resultPillText: {
+    fontSize: FONT_SIZES.xs,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  winPillText: {
+    color: COLORS.success,
+  },
+  losePillText: {
+    color: COLORS.danger,
   },
   metaRow: {
     flexDirection: 'row',
@@ -403,34 +509,44 @@ const styles = StyleSheet.create({
   metaLabel: {
     fontSize: FONT_SIZES.xs,
     color: COLORS.textSecondary,
+    fontVariant: ['tabular-nums'],
   },
   syncBadge: {
     paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
+    paddingVertical: 3,
     borderRadius: BORDER_RADII.full,
+    borderWidth: 1,
   },
   syncedBadge: {
-    backgroundColor: COLORS.primary,
+    backgroundColor: COLORS.accentMuted,
+    borderColor: COLORS.accent,
   },
   pendingBadge: {
     backgroundColor: COLORS.warningMuted,
+    borderColor: COLORS.warning,
   },
   syncBadgeText: {
-    fontSize: FONT_SIZES.xs,
-    fontWeight: '600',
-    color: COLORS.white,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  syncedBadgeText: {
+    color: COLORS.accent,
+  },
+  pendingBadgeText: {
+    color: COLORS.warning,
   },
   sectionBlock: {
-    gap: SPACING.md,
+    gap: SPACING.sm,
   },
   sectionTitle: {
-    fontSize: FONT_SIZES.lg,
-    fontWeight: '700',
+    fontSize: FONT_SIZES.md,
+    fontWeight: '800',
     color: COLORS.textPrimary,
+    letterSpacing: 0.3,
   },
   metricsRow: {
     flexDirection: 'row',
-    gap: SPACING.md,
+    gap: SPACING.sm,
   },
   formCard: {
     backgroundColor: COLORS.surface,
@@ -444,9 +560,11 @@ const styles = StyleSheet.create({
     gap: SPACING.xs,
   },
   label: {
-    fontSize: FONT_SIZES.sm,
-    fontWeight: '600',
+    fontSize: FONT_SIZES.xs,
+    fontWeight: '700',
     color: COLORS.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
   },
   input: {
     minHeight: LAYOUT.minTouchTarget,
@@ -465,7 +583,12 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: FONT_SIZES.sm,
     color: COLORS.danger,
-    fontWeight: '500',
+    fontWeight: '600',
+  },
+  successText: {
+    fontSize: FONT_SIZES.sm,
+    color: COLORS.success,
+    fontWeight: '600',
   },
   primaryButton: {
     minHeight: LAYOUT.minTouchTarget + 2,
@@ -483,21 +606,40 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.white,
   },
+  syncButton: {
+    minHeight: LAYOUT.minTouchTarget,
+    borderRadius: BORDER_RADII.sm,
+    backgroundColor: COLORS.successMuted,
+    borderWidth: 1,
+    borderColor: COLORS.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.lg,
+  },
+  syncButtonPressed: {
+    opacity: 0.85,
+  },
+  syncButtonText: {
+    fontSize: FONT_SIZES.md,
+    fontWeight: '700',
+    color: COLORS.success,
+  },
   dangerButton: {
     minHeight: LAYOUT.minTouchTarget,
     borderRadius: BORDER_RADII.sm,
     borderWidth: 1,
     borderColor: COLORS.danger,
+    backgroundColor: COLORS.dangerMuted,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: SPACING.lg,
   },
   dangerButtonPressed: {
-    backgroundColor: COLORS.dangerMuted,
+    opacity: 0.8,
   },
   dangerButtonText: {
     fontSize: FONT_SIZES.md,
-    fontWeight: '600',
+    fontWeight: '700',
     color: COLORS.danger,
   },
   notFoundContainer: {
@@ -519,29 +661,6 @@ const styles = StyleSheet.create({
   },
   notFoundButton: {
     marginTop: SPACING.sm,
-  },
-  successText: {
-    fontSize: FONT_SIZES.sm,
-    color: COLORS.success,
-    fontWeight: '500',
-  },
-  syncButton: {
-    minHeight: LAYOUT.minTouchTarget,
-    borderRadius: BORDER_RADII.sm,
-    backgroundColor: COLORS.successMuted,
-    borderWidth: 1,
-    borderColor: COLORS.success,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.lg,
-  },
-  syncButtonPressed: {
-    opacity: 0.85,
-  },
-  syncButtonText: {
-    fontSize: FONT_SIZES.md,
-    fontWeight: '700',
-    color: COLORS.white,
   },
 });
 

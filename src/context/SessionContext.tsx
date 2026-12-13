@@ -16,15 +16,19 @@ import {
 } from '../native/overlayBridge';
 import { extractSpreadsheetId } from '../services/googleSheetsService';
 import {
+  createProject,
   createSession,
   createSessionsBatch,
+  deleteProject,
   deleteSession,
   loadAppSettings,
+  loadProjects,
   loadSessions,
   markSessionsSynced,
   saveAppSettings,
   updateSession,
 } from '../services/storageService';
+import type { CreateProjectInput, QAProject } from '../types/project';
 import type {
   CreateSessionInput,
   QASession,
@@ -39,10 +43,13 @@ const EMPTY_SETTINGS: AppSettings = {
 
 interface SessionContextValue {
   sessions: QASession[];
+  projects: QAProject[];
   appSettings: AppSettings;
   isLoading: boolean;
   error: string | null;
   refreshSessions: () => Promise<void>;
+  addProject: (input: CreateProjectInput) => Promise<QAProject>;
+  removeProject: (projectId: string) => Promise<void>;
   addSession: (input: CreateSessionInput) => Promise<void>;
   editSession: (sessionId: string, updates: UpdateSessionInput) => Promise<void>;
   removeSession: (sessionId: string) => Promise<void>;
@@ -61,6 +68,7 @@ interface SessionProviderProps {
 
 export function SessionProvider({ children }: SessionProviderProps) {
   const [sessions, setSessions] = useState<QASession[]>([]);
+  const [projects, setProjects] = useState<QAProject[]>([]);
   const [appSettings, setAppSettings] = useState<AppSettings>(EMPTY_SETTINGS);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -91,11 +99,10 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
     try {
       await importPendingOverlaySessions();
-      const [storedSessions, storedSettings] = await Promise.all([
-        loadSessions(),
-        loadAppSettings(),
-      ]);
+      const [storedSessions, storedProjects, storedSettings] =
+        await Promise.all([loadSessions(), loadProjects(), loadAppSettings()]);
       setSessions(storedSessions);
+      setProjects(storedProjects);
       setAppSettings(storedSettings);
     } catch {
       setError(STRINGS.sessions.loadError);
@@ -114,13 +121,16 @@ export function SessionProvider({ children }: SessionProviderProps) {
           await createSessionsBatch(pendingInputs);
         }
 
-        const [storedSessions, storedSettings] = await Promise.all([
-          loadSessions(),
-          loadAppSettings(),
-        ]);
+        const [storedSessions, storedProjects, storedSettings] =
+          await Promise.all([
+            loadSessions(),
+            loadProjects(),
+            loadAppSettings(),
+          ]);
 
         if (isMounted) {
           setSessions(storedSessions);
+          setProjects(storedProjects);
           setAppSettings(storedSettings);
           setError(null);
         }
@@ -158,6 +168,23 @@ export function SessionProvider({ children }: SessionProviderProps) {
       appStateSubscription.remove();
     };
   }, [importPendingOverlaySessions]);
+
+  const addProject = useCallback(async (input: CreateProjectInput) => {
+    const normalizedSheetId = input.googleSheetId
+      ? extractSpreadsheetId(input.googleSheetId)
+      : '';
+    const { project, projects: updatedProjects } = await createProject({
+      name: input.name,
+      googleSheetId: normalizedSheetId,
+    });
+    setProjects(updatedProjects);
+    return project;
+  }, []);
+
+  const removeProject = useCallback(async (projectId: string) => {
+    const updatedProjects = await deleteProject(projectId);
+    setProjects(updatedProjects);
+  }, []);
 
   const addSession = useCallback(async (input: CreateSessionInput) => {
     const updated = await createSession(input);
@@ -199,10 +226,13 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const value = useMemo<SessionContextValue>(
     () => ({
       sessions,
+      projects,
       appSettings,
       isLoading,
       error,
       refreshSessions,
+      addProject,
+      removeProject,
       addSession,
       editSession,
       removeSession,
@@ -212,10 +242,13 @@ export function SessionProvider({ children }: SessionProviderProps) {
     }),
     [
       sessions,
+      projects,
       appSettings,
       isLoading,
       error,
       refreshSessions,
+      addProject,
+      removeProject,
       addSession,
       editSession,
       removeSession,

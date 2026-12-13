@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -29,19 +29,31 @@ import ResultToggle from './ResultToggle';
 
 interface AddSessionModalProps {
   visible: boolean;
+  defaultGameName?: string;
   onClose: () => void;
   onSubmit: (input: CreateSessionInput) => Promise<void>;
 }
 
-function AddSessionModal({ visible, onClose, onSubmit }: AddSessionModalProps) {
+function AddSessionModal({
+  visible,
+  defaultGameName = '',
+  onClose,
+  onSubmit,
+}: AddSessionModalProps) {
   const insets = useSafeAreaInsets();
-  const [gameName, setGameName] = useState('');
+  const [gameName, setGameName] = useState(defaultGameName);
   const [levelName, setLevelName] = useState('');
   const [result, setResult] = useState<SessionResult>('WIN');
   const [durationText, setDurationText] = useState('');
   const [qaNotes, setQaNotes] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setGameName(defaultGameName);
+    }
+  }, [visible, defaultGameName]);
 
   const sheetStyle = useMemo(
     () => [
@@ -140,6 +152,7 @@ function AddSessionModal({ visible, onClose, onSubmit }: AddSessionModalProps) {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.backdrop}>
         <View style={sheetStyle}>
+          <View style={styles.dragHandle} />
           <Text style={styles.title}>{STRINGS.addSessionModal.title}</Text>
 
           <ScrollView
@@ -271,9 +284,16 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: BORDER_RADII.lg,
     borderTopRightRadius: BORDER_RADII.lg,
     borderTopWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.borderAccent,
     padding: SPACING.lg,
     gap: SPACING.md,
+  },
+  dragHandle: {
+    width: 44,
+    height: 4,
+    borderRadius: BORDER_RADII.full,
+    backgroundColor: COLORS.borderAccent,
+    alignSelf: 'center',
   },
   title: {
     fontSize: FONT_SIZES.xl,

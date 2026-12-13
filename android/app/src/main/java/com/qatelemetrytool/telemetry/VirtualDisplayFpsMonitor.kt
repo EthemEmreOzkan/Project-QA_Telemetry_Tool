@@ -3,41 +3,31 @@ package com.qatelemetrytool.telemetry
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.os.Handler
 import android.os.HandlerThread
-import kotlin.math.round
 
 /**
- * Lightweight game FPS monitor using a tiny 32x32 VirtualDisplay + ImageReader.
- * Counts SurfaceFlinger frame callbacks without copying or reading pixels on CPU.
+ * Lightweight game FPS monitor using a tiny 32x32 mirrored VirtualDisplay + ImageReader.
+ * Every composited frame that reaches the mirror is counted; pixels are never read.
  */
 class VirtualDisplayFpsMonitor(
   private val mediaProjection: MediaProjection,
   private val onProjectionStopped: (() -> Unit)? = null,
 ) : FpsSource {
 
-  private val dropTracker = FrameDropTracker()
+  override val isGameFps = true
+
+  private val counter = FrameStatsCounter()
 
   private var workerThread: HandlerThread? = null
-  private var workerHandler: Handler? = null
   private var imageReader: ImageReader? = null
   private var virtualDisplay: VirtualDisplay? = null
 
   @Volatile
   private var isRunning = false
-
-  @Volatile
-  private var latestMetrics = FpsMetrics(fps = 0.0, droppedFrames = 0)
-
-  @Volatile
-  private var lastCallbackNanos = 0L
-
-  private var windowStartNanos = 0L
-  private var windowFrameCount = 0
-  private var windowDroppedFrames = 0
-  private var windowId = 0L
 
   private val projectionCallback = object : MediaProjection.Callback() {
     override fun onStop() {
@@ -46,22 +36,18 @@ class VirtualDisplayFpsMonitor(
     }
   }
 
+  @Synchronized
   override fun start() {
     if (isRunning) {
       return
     }
 
     isRunning = true
-    windowStartNanos = 0L
-    windowFrameCount = 0
-    windowDroppedFrames = 0
-    lastCallbackNanos = System.nanoTime()
-    dropTracker.reset()
+    counter.reset()
 
-    val thread = HandlerThread("QaVirtualDisplayFps").apply { start() }
+    val thread = HandlerThread(WORKER_THREAD_NAME).apply { start() }
     val handler = Handler(thread.looper)
     workerThread = thread
-    workerHandler = handler
 
     mediaProjection.registerCallback(projectionCallback, handler)
 
@@ -72,13 +58,7 @@ class VirtualDisplayFpsMonitor(
       MAX_IMAGES,
     )
     reader.setOnImageAvailableListener(
-      { activeReader ->
-        val image = activeReader.acquireLatestImage()
-        if (image != null) {
-          image.close()
-          onFrameReceived(System.nanoTime())
-        }
-      },
+      { activeReader -> drainAvailableImages(activeReader) },
       handler,
     )
     imageReader = reader
@@ -95,6 +75,7 @@ class VirtualDisplayFpsMonitor(
     )
   }
 
+  @Synchronized
   override fun stop() {
     if (!isRunning) {
       return
@@ -125,67 +106,32 @@ class VirtualDisplayFpsMonitor(
 
     workerThread?.quitSafely()
     workerThread = null
-    workerHandler = null
-
-    dropTracker.reset()
-    latestMetrics = FpsMetrics(fps = 0.0, droppedFrames = 0)
   }
 
-  override fun getLatestMetrics(): FpsMetrics {
-    if (!isRunning) {
-      return FpsMetrics(fps = 0.0, droppedFrames = 0)
-    }
+  override fun getLatestMetrics(): FpsMetrics = counter.snapshot(System.nanoTime())
 
-    val idleNanos = System.nanoTime() - lastCallbackNanos
-    if (idleNanos > STALE_FRAME_TIMEOUT_NANOS) {
-      return FpsMetrics(fps = 0.0, droppedFrames = 0)
-    }
-
-    return latestMetrics
-  }
-
-  private fun onFrameReceived(nowNanos: Long) {
-    if (!isRunning) {
-      return
-    }
-
-    lastCallbackNanos = nowNanos
-
-    if (windowStartNanos == 0L) {
-      windowStartNanos = nowNanos
-    }
-
-    if (dropTracker.onFrame(nowNanos)) {
-      windowDroppedFrames += 1
-    }
-
-    windowFrameCount += 1
-
-    val elapsedNanos = nowNanos - windowStartNanos
-    if (elapsedNanos >= ONE_SECOND_NANOS) {
-      val rawFps = (windowFrameCount * ONE_SECOND_NANOS.toDouble()) / elapsedNanos.toDouble()
-      val roundedFps = round(rawFps * 10.0) / 10.0
-
-      windowId += 1
-      latestMetrics = FpsMetrics(
-        fps = roundedFps,
-        droppedFrames = windowDroppedFrames,
-        windowId = windowId,
-      )
-
-      windowStartNanos = nowNanos
-      windowFrameCount = 0
-      windowDroppedFrames = 0
+  private fun drainAvailableImages(reader: ImageReader) {
+    while (isRunning) {
+      val image = acquireNextImageSafely(reader) ?: return
+      val sourceNanos = image.timestamp
+      image.close()
+      counter.onFrame(arrivalNanos = System.nanoTime(), sourceNanos = sourceNanos)
     }
   }
+
+  private fun acquireNextImageSafely(reader: ImageReader): Image? =
+    try {
+      reader.acquireNextImage()
+    } catch (_: IllegalStateException) {
+      null
+    }
 
   companion object {
+    private const val WORKER_THREAD_NAME = "QaVirtualDisplayFps"
     private const val VIRTUAL_DISPLAY_NAME = "QATelemetryGameFps"
     private const val VIRTUAL_WIDTH = 32
     private const val VIRTUAL_HEIGHT = 32
     private const val VIRTUAL_DPI = 1
-    private const val MAX_IMAGES = 2
-    private const val ONE_SECOND_NANOS = 1_000_000_000L
-    private const val STALE_FRAME_TIMEOUT_NANOS = 1_500_000_000L
+    private const val MAX_IMAGES = 4
   }
 }

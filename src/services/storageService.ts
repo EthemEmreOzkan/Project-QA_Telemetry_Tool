@@ -1,6 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { STORAGE_KEYS } from '../config/constants';
 import type {
+  CreateProjectInput,
+  QAProject,
+} from '../types/project';
+import type {
   CreateSessionInput,
   QASession,
   UpdateSessionInput,
@@ -73,10 +77,97 @@ function parseStoredSessions(raw: string): QASession[] {
   return sessions;
 }
 
-function generateSessionId(): string {
+function generateId(prefix: string): string {
   const timestamp = Date.now().toString(36);
   const randomPart = Math.random().toString(36).slice(2, 8);
-  return `session-${timestamp}-${randomPart}`;
+  return `${prefix}-${timestamp}-${randomPart}`;
+}
+
+function parseStoredProject(value: unknown): QAProject | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  if (
+    typeof value.id !== 'string' ||
+    typeof value.name !== 'string' ||
+    typeof value.createdAt !== 'string'
+  ) {
+    return null;
+  }
+
+  return {
+    id: value.id,
+    name: value.name,
+    googleSheetId:
+      typeof value.googleSheetId === 'string' ? value.googleSheetId : '',
+    createdAt: value.createdAt,
+  };
+}
+
+function parseStoredProjects(raw: string): QAProject[] {
+  const parsed: unknown = JSON.parse(raw);
+
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+
+  const projects: QAProject[] = [];
+  for (const item of parsed) {
+    const valid = parseStoredProject(item);
+    if (valid) {
+      projects.push(valid);
+    }
+  }
+  return projects;
+}
+
+async function saveProjects(projects: QAProject[]): Promise<void> {
+  await AsyncStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(projects));
+}
+
+export async function loadProjects(): Promise<QAProject[]> {
+  const raw = await AsyncStorage.getItem(STORAGE_KEYS.PROJECTS);
+
+  if (!raw) {
+    return [];
+  }
+
+  return parseStoredProjects(raw).sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
+}
+
+export async function createProject(
+  input: CreateProjectInput,
+): Promise<{ project: QAProject; projects: QAProject[] }> {
+  const existing = await loadProjects();
+  const trimmedName = input.name.trim();
+
+  const duplicate = existing.find(
+    item => item.name.toLowerCase() === trimmedName.toLowerCase(),
+  );
+  if (duplicate) {
+    return { project: duplicate, projects: existing };
+  }
+
+  const newProject: QAProject = {
+    id: generateId('project'),
+    name: trimmedName,
+    googleSheetId: (input.googleSheetId ?? '').trim(),
+    createdAt: new Date().toISOString(),
+  };
+
+  const updated = [newProject, ...existing];
+  await saveProjects(updated);
+  return { project: newProject, projects: updated };
+}
+
+export async function deleteProject(projectId: string): Promise<QAProject[]> {
+  const existing = await loadProjects();
+  const updated = existing.filter(item => item.id !== projectId);
+  await saveProjects(updated);
+  return updated;
 }
 
 async function saveSessions(sessions: QASession[]): Promise<void> {
@@ -112,7 +203,7 @@ export async function createSessionsBatch(
   const baseTimestamp = Date.now();
 
   const newSessions: QASession[] = inputs.map((input, index) => ({
-    id: generateSessionId(),
+    id: generateId('session'),
     gameName: input.gameName.trim(),
     levelName: input.levelName.trim(),
     result: input.result,

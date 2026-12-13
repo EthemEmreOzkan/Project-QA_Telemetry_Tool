@@ -1,5 +1,6 @@
 package com.qatelemetrytool.overlay
 
+import android.os.SystemClock
 import com.qatelemetrytool.telemetry.FpsMetrics
 import com.qatelemetrytool.telemetry.HardwareMetrics
 import kotlin.math.max
@@ -23,12 +24,19 @@ class OverlaySessionRecorder {
   private var isRecording = false
   private var gameName = DEFAULT_GAME_NAME
   private var levelNumber = 1
-  private var startTimeMs = 0L
+  private var startElapsedMs = 0L
+
+  // FPS is only trusted while a "game FPS" source is active. Each stretch measured by such a
+  // source is a segment; frames and drops are exact deltas of the source's cumulative counters.
+  private var isFpsSegmentOpen = false
+  private var segmentStartElapsedMs = 0L
+  private var segmentBaseFrames = 0L
+  private var segmentBaseDrops = 0L
+  private var measuredFrames = 0L
+  private var measuredDrops = 0L
+  private var measuredMillis = 0L
 
   private var sampleCount = 0
-  private var fpsSum = 0.0
-  private var totalDroppedFrames = 0
-  private var lastCountedWindowId = -1L
   private var tempSum = 0.0
   private var maxTempC = 0.0
   private var ramSum = 0L
@@ -37,41 +45,47 @@ class OverlaySessionRecorder {
 
   fun getCurrentLevelName(): String = "Level $levelNumber"
 
-  fun getTotalDroppedFrames(): Int = totalDroppedFrames
-
   fun getElapsedSeconds(): Int {
     if (!isRecording) {
       return 0
     }
-    return max(0, ((System.currentTimeMillis() - startTimeMs) / 1000L).toInt())
+    return max(0, ((SystemClock.elapsedRealtime() - startElapsedMs) / 1000L).toInt())
   }
 
-  fun startLevel(configuredGameName: String) {
+  fun getDropsSoFar(current: FpsMetrics): Int {
+    val openSegmentDrops = if (isFpsSegmentOpen) {
+      max(0L, current.totalDrops - segmentBaseDrops)
+    } else {
+      0L
+    }
+    return (measuredDrops + openSegmentDrops).toInt()
+  }
+
+  fun startLevel(configuredGameName: String, fps: FpsMetrics, isGameFps: Boolean) {
     gameName = configuredGameName.trim().ifEmpty { DEFAULT_GAME_NAME }
-    startTimeMs = System.currentTimeMillis()
+    startElapsedMs = SystemClock.elapsedRealtime()
+
+    isFpsSegmentOpen = false
+    measuredFrames = 0L
+    measuredDrops = 0L
+    measuredMillis = 0L
+    if (isGameFps) {
+      openFpsSegment(fps)
+    }
+
     sampleCount = 0
-    fpsSum = 0.0
-    totalDroppedFrames = 0
-    lastCountedWindowId = -1L
     tempSum = 0.0
     maxTempC = 0.0
     ramSum = 0L
     isRecording = true
   }
 
-  fun recordSample(fpsMetrics: FpsMetrics, hardwareMetrics: HardwareMetrics) {
+  fun recordHardwareSample(hardwareMetrics: HardwareMetrics) {
     if (!isRecording) {
       return
     }
 
     sampleCount += 1
-    fpsSum += fpsMetrics.fps
-
-    if (fpsMetrics.windowId > 0L && fpsMetrics.windowId != lastCountedWindowId) {
-      totalDroppedFrames += fpsMetrics.droppedFrames
-      lastCountedWindowId = fpsMetrics.windowId
-    }
-
     tempSum += hardwareMetrics.batteryTempC
     if (hardwareMetrics.batteryTempC > maxTempC) {
       maxTempC = hardwareMetrics.batteryTempC
@@ -79,22 +93,36 @@ class OverlaySessionRecorder {
     ramSum += hardwareMetrics.usedRamMb
   }
 
+  fun onFpsSourceChanged(previous: FpsMetrics, next: FpsMetrics, nextIsGameFps: Boolean) {
+    if (!isRecording) {
+      return
+    }
+
+    closeFpsSegment(previous)
+    if (nextIsGameFps) {
+      openFpsSegment(next)
+    }
+  }
+
   fun finishLevel(
     result: String,
-    fallbackFps: FpsMetrics,
+    finalFps: FpsMetrics,
     fallbackHardware: HardwareMetrics,
   ): RecordedOverlaySession? {
     if (!isRecording) {
       return null
     }
 
+    closeFpsSegment(finalFps)
+
     val durationSec = max(1, getElapsedSeconds())
     val recordedLevelName = getCurrentLevelName()
+    val isFpsMeasured = measuredMillis >= MIN_MEASURED_MILLIS
 
-    val avgFps = if (sampleCount > 0) {
-      roundOneDecimal(fpsSum / sampleCount)
+    val avgFps = if (isFpsMeasured) {
+      roundOneDecimal(measuredFrames * 1000.0 / measuredMillis)
     } else {
-      roundOneDecimal(fallbackFps.fps)
+      0.0
     }
 
     val avgTempC = if (sampleCount > 0) {
@@ -115,12 +143,6 @@ class OverlaySessionRecorder {
       fallbackHardware.usedRamMb
     }
 
-    val finalDrops = if (sampleCount > 0) {
-      totalDroppedFrames
-    } else {
-      fallbackFps.droppedFrames
-    }
-
     isRecording = false
     levelNumber += 1
 
@@ -130,23 +152,42 @@ class OverlaySessionRecorder {
       result = result,
       durationSec = durationSec,
       avgFps = avgFps,
-      droppedFrames = finalDrops,
+      droppedFrames = if (isFpsMeasured) measuredDrops.toInt() else 0,
       avgTempC = avgTempC,
       maxTempC = peakTempC,
       avgRamMb = avgRamMb,
-      qaNotes = "",
+      qaNotes = if (isFpsMeasured) "" else FPS_NOT_MEASURED_NOTE,
     )
   }
 
   fun reset() {
     isRecording = false
+    isFpsSegmentOpen = false
+    measuredFrames = 0L
+    measuredDrops = 0L
+    measuredMillis = 0L
     sampleCount = 0
-    fpsSum = 0.0
-    totalDroppedFrames = 0
-    lastCountedWindowId = -1L
     tempSum = 0.0
     maxTempC = 0.0
     ramSum = 0L
+  }
+
+  private fun openFpsSegment(fps: FpsMetrics) {
+    isFpsSegmentOpen = true
+    segmentStartElapsedMs = SystemClock.elapsedRealtime()
+    segmentBaseFrames = fps.totalFrames
+    segmentBaseDrops = fps.totalDrops
+  }
+
+  private fun closeFpsSegment(fps: FpsMetrics) {
+    if (!isFpsSegmentOpen) {
+      return
+    }
+
+    measuredFrames += max(0L, fps.totalFrames - segmentBaseFrames)
+    measuredDrops += max(0L, fps.totalDrops - segmentBaseDrops)
+    measuredMillis += SystemClock.elapsedRealtime() - segmentStartElapsedMs
+    isFpsSegmentOpen = false
   }
 
   private fun roundOneDecimal(value: Double): Double = round(value * 10.0) / 10.0
@@ -155,5 +196,8 @@ class OverlaySessionRecorder {
     const val RESULT_WIN = "WIN"
     const val RESULT_LOSE = "LOSE"
     private const val DEFAULT_GAME_NAME = "QA Game"
+    private const val MIN_MEASURED_MILLIS = 500L
+    private const val FPS_NOT_MEASURED_NOTE =
+      "FPS ölçülmedi (ekran yakalama kapalıydı)."
   }
 }

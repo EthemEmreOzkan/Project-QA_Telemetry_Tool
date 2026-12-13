@@ -1,21 +1,25 @@
 export const COLORS = {
-  background: '#0F1419',
-  surface: '#182028',
-  surfaceElevated: '#212C37',
-  border: '#2D3B48',
-  primary: '#3B82F6',
-  primaryPressed: '#2563EB',
-  success: '#22C55E',
-  successMuted: '#14532D',
-  danger: '#EF4444',
-  dangerMuted: '#7F1D1D',
+  background: '#080C12',
+  surface: '#101722',
+  surfaceElevated: '#172231',
+  surfaceHighlight: '#1E2D40',
+  border: '#223247',
+  borderAccent: '#1D4E6E',
+  accent: '#22D3EE',
+  accentMuted: '#0A3142',
+  primary: '#0EA5E9',
+  primaryPressed: '#0284C7',
+  success: '#10B981',
+  successMuted: '#073B2B',
+  danger: '#F43F5E',
+  dangerMuted: '#4C0D1D',
   warning: '#F59E0B',
-  warningMuted: '#78350F',
-  textPrimary: '#F3F4F6',
-  textSecondary: '#9CA3AF',
-  textMuted: '#6B7280',
+  warningMuted: '#422806',
+  textPrimary: '#F8FAFC',
+  textSecondary: '#94A3B8',
+  textMuted: '#64748B',
   white: '#FFFFFF',
-  overlayBackdrop: 'rgba(0, 0, 0, 0.72)',
+  overlayBackdrop: 'rgba(4, 8, 14, 0.80)',
 } as const;
 
 export const SPACING = {
@@ -37,9 +41,9 @@ export const FONT_SIZES = {
 } as const;
 
 export const BORDER_RADII = {
-  sm: 8,
-  md: 12,
-  lg: 16,
+  sm: 10,
+  md: 14,
+  lg: 20,
   full: 999,
 } as const;
 

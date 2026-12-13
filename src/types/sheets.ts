@@ -1,3 +1,5 @@
+import type { SessionResult } from './session';
+
 export type SheetCellValue = string | number | boolean;
 
 export interface SheetsValueRange {
@@ -20,7 +22,17 @@ export interface SheetsBatchUpdateResponse {
   totalUpdatedCells?: number;
 }
 
+export interface BuiltThreeTablePayload {
+  ranges: SheetsValueRange[];
+  ldRowCount: number;
+  attemptRowCount: number;
+  ldRowStatuses: SessionResult[];
+  attemptStatuses: SessionResult[];
+  attemptDrops: number[];
+}
+
 export interface SheetsSyncResult {
   syncedCount: number;
+  sheetTitle: string;
   totalUpdatedRows: number;
 }

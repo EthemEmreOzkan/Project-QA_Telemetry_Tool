@@ -8,10 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
@@ -20,11 +17,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
 import com.qatelemetrytool.MainActivity
 import com.qatelemetrytool.R
 import com.qatelemetrytool.telemetry.FpsMonitor
@@ -32,6 +25,8 @@ import com.qatelemetrytool.telemetry.FpsSource
 import com.qatelemetrytool.telemetry.HardwareMetricsReader
 import com.qatelemetrytool.telemetry.VirtualDisplayFpsMonitor
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
 
 class OverlayService : Service() {
 
@@ -44,18 +39,12 @@ class OverlayService : Service() {
   private val sessionRecorder = OverlaySessionRecorder()
   private val mainHandler = Handler(Looper.getMainLooper())
 
-  private var overlayRoot: View? = null
+  private var islandView: OverlayIslandView? = null
   private var windowParams: WindowManager.LayoutParams? = null
-  private var metricsTextView: TextView? = null
-  private var statusTextView: TextView? = null
-  private var startButton: TextView? = null
-  private var activeControlsRow: LinearLayout? = null
-  private var timerTextView: TextView? = null
-
   private var currentGameName: String = DEFAULT_GAME_NAME
 
   private val clearFeedbackRunnable = Runnable {
-    updateStatusLabel()
+    refreshStatusText()
   }
 
   private val telemetryTickRunnable = object : Runnable {
@@ -68,29 +57,22 @@ class OverlayService : Service() {
       val hardware = hardwareMetricsReader.readAll()
 
       if (sessionRecorder.isActive()) {
-        sessionRecorder.recordSample(fpsMetrics, hardware)
-        timerTextView?.text = formatElapsed(sessionRecorder.getElapsedSeconds())
+        sessionRecorder.recordHardwareSample(hardware)
       }
 
-      val modeTag = if (isUsingGameFpsMode) "GAME" else "UI"
-      val dropCount = if (sessionRecorder.isActive()) {
-        sessionRecorder.getTotalDroppedFrames()
+      val drops = if (sessionRecorder.isActive()) {
+        sessionRecorder.getDropsSoFar(fpsMetrics)
       } else {
-        fpsMetrics.droppedFrames
+        fpsMetrics.totalDrops.toInt()
       }
-      val headroomSuffix = hardware.thermalHeadroom?.let {
-        String.format(Locale.US, " • TH:%.2f", it)
-      } ?: ""
 
-      metricsTextView?.text = String.format(
-        Locale.US,
-        "[%s] %.1f FPS (%dd) • %.1f°C • %dMB%s",
-        modeTag,
-        fpsMetrics.fps,
-        dropCount,
-        hardware.batteryTempC,
-        hardware.usedRamMb,
-        headroomSuffix,
+      islandView?.updateTelemetry(
+        fps = fpsMetrics,
+        hardware = hardware,
+        isGameFpsMode = isUsingGameFpsMode,
+        isRecording = sessionRecorder.isActive(),
+        elapsedFormatted = formatElapsed(sessionRecorder.getElapsedSeconds()),
+        dropsCount = drops,
       )
 
       mainHandler.postDelayed(this, TICK_INTERVAL_MS)
@@ -121,8 +103,8 @@ class OverlayService : Service() {
       currentGameName = providedGameName
     }
 
-    if (overlayRoot == null) {
-      attachOverlayView()
+    if (islandView == null) {
+      attachIslandView()
     }
 
     configureFpsSource(grant)
@@ -133,7 +115,8 @@ class OverlayService : Service() {
       OverlayEventBus.notifyStateChanged(true)
     }
 
-    updateStatusLabel()
+    syncIslandRecordingUi()
+    refreshStatusText()
     return START_NOT_STICKY
   }
 
@@ -146,7 +129,7 @@ class OverlayService : Service() {
     fpsSource.stop()
     MediaProjectionGrantHolder.clear()
     sessionRecorder.reset()
-    detachOverlayView()
+    detachIslandView()
     OverlayEventBus.notifyStateChanged(false)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -159,44 +142,179 @@ class OverlayService : Service() {
   }
 
   private fun configureFpsSource(grant: MediaProjectionGrant?) {
+    val previousMetrics = fpsSource.getLatestMetrics()
     fpsSource.stop()
 
-    if (grant != null) {
-      val projectionManager =
-        getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-      val mediaProjection =
-        projectionManager?.getMediaProjection(grant.resultCode, grant.data)
+    val projectionSource = createProjectionSource(grant)
+    if (projectionSource != null) {
+      fpsSource = projectionSource
+      isUsingGameFpsMode = true
+    } else {
+      fpsSource = FpsMonitor()
+      isUsingGameFpsMode = false
+    }
+    fpsSource.start()
 
-      if (mediaProjection != null) {
-        isUsingGameFpsMode = true
-        fpsSource = VirtualDisplayFpsMonitor(
-          mediaProjection = mediaProjection,
-          onProjectionStopped = {
-            mainHandler.post {
-              if (isRunning) {
-                switchToChoreographerFallback()
-              }
-            }
-          },
-        )
-        fpsSource.start()
-        return
-      }
+    sessionRecorder.onFpsSourceChanged(
+      previous = previousMetrics,
+      next = fpsSource.getLatestMetrics(),
+      nextIsGameFps = isUsingGameFpsMode,
+    )
+  }
+
+  private fun createProjectionSource(grant: MediaProjectionGrant?): FpsSource? {
+    if (grant == null) {
+      return null
     }
 
-    isUsingGameFpsMode = false
-    fpsSource = FpsMonitor()
-    fpsSource.start()
+    val projectionManager =
+      getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        ?: return null
+    val mediaProjection =
+      projectionManager.getMediaProjection(grant.resultCode, grant.data) ?: return null
+
+    return VirtualDisplayFpsMonitor(
+      mediaProjection = mediaProjection,
+      onProjectionStopped = {
+        mainHandler.post {
+          if (isRunning) {
+            switchToChoreographerFallback()
+          }
+        }
+      },
+    )
   }
 
   private fun switchToChoreographerFallback() {
     if (!isUsingGameFpsMode) {
       return
     }
+
+    val previousMetrics = fpsSource.getLatestMetrics()
     isUsingGameFpsMode = false
     fpsSource = FpsMonitor()
     fpsSource.start()
-    updateStatusLabel()
+
+    sessionRecorder.onFpsSourceChanged(
+      previous = previousMetrics,
+      next = fpsSource.getLatestMetrics(),
+      nextIsGameFps = false,
+    )
+    refreshStatusText()
+  }
+
+  private fun attachIslandView() {
+    val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    } else {
+      @Suppress("DEPRECATION")
+      WindowManager.LayoutParams.TYPE_PHONE
+    }
+
+    val screenWidth = resources.displayMetrics.widthPixels
+    val params = WindowManager.LayoutParams(
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      overlayType,
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+      PixelFormat.TRANSLUCENT,
+    ).apply {
+      gravity = Gravity.TOP or Gravity.START
+      x = max(dp(12), (screenWidth - dp(230)) / 2)
+      y = dp(44)
+    }
+
+    val createdIsland = OverlayIslandView(
+      context = this,
+      onStartLevel = { handleStartLevelPress() },
+      onFinishLevel = { result -> handleFinishLevelPress(result) },
+      onCloseOverlay = { stopSelf() },
+      onDragStart = { Pair(params.x, params.y) },
+      onDragBy = { targetX, targetY -> updateIslandPosition(targetX, targetY) },
+    )
+
+    windowParams = params
+    islandView = createdIsland
+    windowManager.addView(createdIsland.rootView, params)
+  }
+
+  private fun updateIslandPosition(targetX: Int, targetY: Int) {
+    val params = windowParams ?: return
+    val island = islandView ?: return
+    val metrics = resources.displayMetrics
+    val maxX = max(dp(8), metrics.widthPixels - island.rootView.width - dp(8))
+    val maxY = max(dp(24), metrics.heightPixels - island.rootView.height - dp(24))
+
+    params.x = min(maxX, max(dp(8), targetX))
+    params.y = min(maxY, max(dp(24), targetY))
+    windowManager.updateViewLayout(island.rootView, params)
+  }
+
+  private fun detachIslandView() {
+    val view = islandView?.rootView ?: return
+    try {
+      windowManager.removeView(view)
+    } catch (_: IllegalArgumentException) {
+      // View already removed.
+    }
+    islandView = null
+    windowParams = null
+  }
+
+  private fun handleStartLevelPress() {
+    mainHandler.removeCallbacks(clearFeedbackRunnable)
+    sessionRecorder.startLevel(
+      configuredGameName = currentGameName,
+      fps = fpsSource.getLatestMetrics(),
+      isGameFps = isUsingGameFpsMode,
+    )
+    syncIslandRecordingUi()
+    refreshStatusText()
+  }
+
+  private fun handleFinishLevelPress(result: String) {
+    val recorded = sessionRecorder.finishLevel(
+      result = result,
+      finalFps = fpsSource.getLatestMetrics(),
+      fallbackHardware = hardwareMetricsReader.readAll(),
+    ) ?: return
+
+    val pendingCount = sessionStore.enqueue(recorded)
+    OverlayEventBus.notifySessionsAvailable(pendingCount)
+
+    syncIslandRecordingUi()
+
+    val fpsSummary = if (recorded.avgFps > 0.0) {
+      "${recorded.avgFps} FPS • ${recorded.droppedFrames} drop"
+    } else {
+      "FPS kapalı"
+    }
+    islandView?.updateStatusMessage(
+      "✓ ${recorded.levelName} (${recorded.result}) • $fpsSummary",
+    )
+    mainHandler.removeCallbacks(clearFeedbackRunnable)
+    mainHandler.postDelayed(clearFeedbackRunnable, FEEDBACK_DURATION_MS)
+  }
+
+  private fun syncIslandRecordingUi() {
+    val levelName = sessionRecorder.getCurrentLevelName()
+    val shortLevel = levelName.replace("Level ", "L")
+    islandView?.updateRecordingState(
+      isRecording = sessionRecorder.isActive(),
+      gameName = currentGameName,
+      currentLevelName = levelName,
+      levelNumberLabel = shortLevel,
+    )
+  }
+
+  private fun refreshStatusText() {
+    val modeLabel = if (isUsingGameFpsMode) "Gerçek Oyun FPS" else "Hafif Mod"
+    val status = if (sessionRecorder.isActive()) {
+      "${sessionRecorder.getCurrentLevelName()} kayıtta • $modeLabel"
+    } else {
+      "${sessionRecorder.getCurrentLevelName()} hazır • $modeLabel"
+    }
+    islandView?.updateStatusMessage(status)
   }
 
   private fun startForegroundNotification(includeMediaProjection: Boolean) {
@@ -220,8 +338,8 @@ class OverlayService : Service() {
     }
 
     val notification = builder
-      .setContentTitle("QA Telemetry Overlay")
-      .setContentText("Canlı FPS, drop, sıcaklık ve level takibi aktif")
+      .setContentTitle("QA Telemetry Island")
+      .setContentText("$currentGameName • Canlı oyun telemetrisi aktif")
       .setSmallIcon(R.mipmap.ic_launcher)
       .setContentIntent(pendingIntent)
       .setOngoing(true)
@@ -254,248 +372,13 @@ class OverlayService : Service() {
     val manager = getSystemService(NotificationManager::class.java) ?: return
     val channel = NotificationChannel(
       NOTIFICATION_CHANNEL_ID,
-      "QA Telemetry Overlay",
+      "QA Telemetry Island",
       NotificationManager.IMPORTANCE_LOW,
     ).apply {
-      description = "Oyun üzerinde yüzen QA telemetri kontrol paneli"
+      description = "Oyun üzerinde yüzen QA telemetri adası"
     }
     manager.createNotificationChannel(channel)
   }
-
-  private fun attachOverlayView() {
-    val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-    } else {
-      @Suppress("DEPRECATION")
-      WindowManager.LayoutParams.TYPE_PHONE
-    }
-
-    val params = WindowManager.LayoutParams(
-      WindowManager.LayoutParams.WRAP_CONTENT,
-      WindowManager.LayoutParams.WRAP_CONTENT,
-      overlayType,
-      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-      PixelFormat.TRANSLUCENT,
-    ).apply {
-      gravity = Gravity.TOP or Gravity.START
-      x = dp(16)
-      y = dp(96)
-    }
-
-    val root = buildOverlayLayout(params)
-    windowParams = params
-    overlayRoot = root
-    windowManager.addView(root, params)
-  }
-
-  private fun detachOverlayView() {
-    val view = overlayRoot ?: return
-    try {
-      windowManager.removeView(view)
-    } catch (_: IllegalArgumentException) {
-      // View was already detached by the window manager.
-    }
-    overlayRoot = null
-    windowParams = null
-  }
-
-  private fun buildOverlayLayout(params: WindowManager.LayoutParams): View {
-    val container = LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
-      background = createRoundedBackground(
-        Color.parseColor("#E6121820"),
-        Color.parseColor("#3B82F6"),
-        14,
-      )
-      setPadding(dp(12), dp(10), dp(12), dp(10))
-    }
-
-    val headerRow = LinearLayout(this).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-    }
-
-    val metricsLabel = TextView(this).apply {
-      text = "-- FPS • --°C • -- MB"
-      setTextColor(Color.parseColor("#F3F4F6"))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-      setTypeface(typeface, Typeface.BOLD)
-    }
-    metricsTextView = metricsLabel
-
-    val closeButton = TextView(this).apply {
-      text = "✕"
-      setTextColor(Color.parseColor("#9CA3AF"))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-      setTypeface(typeface, Typeface.BOLD)
-      gravity = Gravity.CENTER
-      setPadding(dp(12), dp(4), dp(4), dp(4))
-      setOnClickListener { stopSelf() }
-    }
-
-    headerRow.addView(
-      metricsLabel,
-      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-    )
-    headerRow.addView(closeButton)
-    attachDragListener(headerRow, params)
-
-    val statusLabel = TextView(this).apply {
-      setTextColor(Color.parseColor("#9CA3AF"))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-      setPadding(0, dp(4), 0, dp(8))
-    }
-    statusTextView = statusLabel
-
-    val startLevelButton = createActionButton(
-      label = "Start ${sessionRecorder.getCurrentLevelName()}",
-      fillColor = Color.parseColor("#3B82F6"),
-    ).apply {
-      setOnClickListener { handleStartLevelPress() }
-    }
-    startButton = startLevelButton
-
-    val recordingRow = LinearLayout(this).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-      visibility = View.GONE
-    }
-
-    val elapsedView = TextView(this).apply {
-      text = "00:00"
-      setTextColor(Color.parseColor("#F59E0B"))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-      setTypeface(typeface, Typeface.BOLD)
-      setPadding(0, 0, dp(10), 0)
-    }
-    timerTextView = elapsedView
-
-    val winButton = createActionButton(
-      label = "WIN",
-      fillColor = Color.parseColor("#16A34A"),
-    ).apply {
-      setOnClickListener { handleFinishLevelPress(OverlaySessionRecorder.RESULT_WIN) }
-    }
-
-    val loseButton = createActionButton(
-      label = "LOSE",
-      fillColor = Color.parseColor("#DC2626"),
-    ).apply {
-      setOnClickListener { handleFinishLevelPress(OverlaySessionRecorder.RESULT_LOSE) }
-    }
-
-    recordingRow.addView(elapsedView)
-    recordingRow.addView(
-      winButton,
-      LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-      ).apply { marginEnd = dp(8) },
-    )
-    recordingRow.addView(loseButton)
-    activeControlsRow = recordingRow
-
-    container.addView(headerRow)
-    container.addView(statusLabel)
-    container.addView(startLevelButton)
-    container.addView(recordingRow)
-
-    updateStatusLabel()
-    return container
-  }
-
-  private fun handleStartLevelPress() {
-    mainHandler.removeCallbacks(clearFeedbackRunnable)
-    sessionRecorder.startLevel(currentGameName)
-    timerTextView?.text = "00:00"
-    startButton?.visibility = View.GONE
-    activeControlsRow?.visibility = View.VISIBLE
-    updateStatusLabel()
-  }
-
-  private fun handleFinishLevelPress(result: String) {
-    val recorded = sessionRecorder.finishLevel(
-      result = result,
-      fallbackFps = fpsSource.getLatestMetrics(),
-      fallbackHardware = hardwareMetricsReader.readAll(),
-    ) ?: return
-
-    val pendingCount = sessionStore.enqueue(recorded)
-    OverlayEventBus.notifySessionsAvailable(pendingCount)
-
-    activeControlsRow?.visibility = View.GONE
-    startButton?.apply {
-      text = "Start ${sessionRecorder.getCurrentLevelName()}"
-      visibility = View.VISIBLE
-    }
-
-    statusTextView?.text =
-      "${recorded.levelName} (${recorded.result}) • ${recorded.avgFps} FPS • ${recorded.droppedFrames} drop"
-    mainHandler.removeCallbacks(clearFeedbackRunnable)
-    mainHandler.postDelayed(clearFeedbackRunnable, FEEDBACK_DURATION_MS)
-  }
-
-  private fun updateStatusLabel() {
-    val modeLabel = if (isUsingGameFpsMode) "Gerçek FPS" else "UI FPS"
-    val label = if (sessionRecorder.isActive()) {
-      "$currentGameName • ${sessionRecorder.getCurrentLevelName()} ($modeLabel)"
-    } else {
-      "$currentGameName • Hazır ($modeLabel)"
-    }
-    statusTextView?.text = label
-  }
-
-  private fun attachDragListener(targetView: View, params: WindowManager.LayoutParams) {
-    var initialX = 0
-    var initialY = 0
-    var initialTouchX = 0f
-    var initialTouchY = 0f
-
-    targetView.setOnTouchListener { _, event ->
-      when (event.action) {
-        MotionEvent.ACTION_DOWN -> {
-          initialX = params.x
-          initialY = params.y
-          initialTouchX = event.rawX
-          initialTouchY = event.rawY
-          true
-        }
-        MotionEvent.ACTION_MOVE -> {
-          params.x = initialX + (event.rawX - initialTouchX).toInt()
-          params.y = initialY + (event.rawY - initialTouchY).toInt()
-          overlayRoot?.let { view ->
-            windowManager.updateViewLayout(view, params)
-          }
-          true
-        }
-        else -> false
-      }
-    }
-  }
-
-  private fun createActionButton(label: String, fillColor: Int): TextView =
-    TextView(this).apply {
-      text = label
-      setTextColor(Color.WHITE)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-      setTypeface(typeface, Typeface.BOLD)
-      gravity = Gravity.CENTER
-      background = createRoundedBackground(fillColor, fillColor, 8)
-      setPadding(dp(14), dp(8), dp(14), dp(8))
-      minHeight = dp(36)
-    }
-
-  private fun createRoundedBackground(
-    fillColor: Int,
-    strokeColor: Int,
-    radiusDp: Int,
-  ): GradientDrawable =
-    GradientDrawable().apply {
-      shape = GradientDrawable.RECTANGLE
-      cornerRadius = dp(radiusDp).toFloat()
-      setColor(fillColor)
-      setStroke(dp(1), strokeColor)
-    }
 
   private fun formatElapsed(totalSeconds: Int): String {
     val minutes = totalSeconds / 60
@@ -516,7 +399,7 @@ class OverlayService : Service() {
     private const val DEFAULT_GAME_NAME = "QA Game"
     private const val NOTIFICATION_CHANNEL_ID = "qa_telemetry_overlay_channel"
     private const val NOTIFICATION_ID = 4101
-    private const val TICK_INTERVAL_MS = 1000L
+    private const val TICK_INTERVAL_MS = 750L
     private const val FEEDBACK_DURATION_MS = 3000L
 
     @Volatile

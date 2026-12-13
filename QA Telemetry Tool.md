@@ -15,7 +15,7 @@ baslangic: "13.12.26"
 | **Ders** | Mobil Uygulama Geliştirme |
 | **Öğrenci** | Ethem Emre Özkan (`212923062`) |
 | **Başlangıç Tarihi** | `13.12.26` |
-| **Durum** | `Kurulum Tamamlandı / Geliştirmeye Hazır` |
+| **Durum** | `v0.1 Tamamlandı (Çekirdek + Overlay + Sheets + Koyu HUD Hazır)` |
 | **Platform** | Android (`React Native CLI` + `TypeScript` + `Kotlin Native Modules`) |
 | **Lokal Dizin** | `Desktop/Mobile_App/QATelemetryTool` |
 
@@ -43,40 +43,41 @@ baslangic: "13.12.26"
 
 ## 2. Güncel Durum
 
-- **13.12.26:** Proje kurulumu tamamlandı, geliştirmeye hazır.
+- **13.12.26 (Başlangıç):** Proje kurulumu tamamlandı, geliştirmeye hazır.
+- **13.12.26 (v0.1):** Faz 0–4 ve Faz 5 (UI/UX, Proje Klasörleri, Dynamic Island HUD, 3-Tablo Biçimlendirmeli Google Sheets) tamamlandı. Yarın Sheets canlı doğrulama, Release APK, sunum notları ve istenirse Faz 6 (10 sn Clip) ile devam edilecek.
 
 ---
 
 ## 3. Görevler (Geliştirme Yol Haritası)
 
 > [!todo]- 💻 Faz 0: Temel Doğrulama ve Hazırlık
-> - [ ] `AGENTS.md` dosyasını `QATelemetryTool` klasörünün içine taşı.
-> - [ ] Telefonu USB ile bağla, `adb devices` ile doğrula ve `npm run android` ile boş şablonu telefonda aç.
-> - [ ] `src/` klasör mimarisini oluştur (`screens`, `components`, `hooks`, `services`, `context`, `native`, `types`).
+> - [x] `AGENTS.md` dosyasını `QATelemetryTool` klasörünün içine taşı.
+> - [x] Telefonu USB ile bağla, `adb devices` ile doğrula ve `npm run android` ile boş şablonu telefonda aç.
+> - [x] `src/` klasör mimarisini oluştur (`screens`, `components`, `hooks`, `services`, `context`, `native`, `types`).
 
 > [!todo]- 💻 Faz 1: Navigasyon, UI İskeleti ve CRUD *(Rubrik: 35 Puan)*
-> - [ ] `@react-navigation/native` (Stack + Bottom Tabs) kurulumu.
-> - [ ] Ekranların tasarlanması: `LoginScreen`, `DashboardScreen`, `SessionsScreen`, `SessionDetailScreen`.
-> - [ ] Yerel veritabanı (`@react-native-async-storage/async-storage`) ile **CRUD** altyapısını kur (Ekle, Listele, Güncelle, Sil).
-> - [ ] Manuel test kaydı ekleme (Level Adı, Start/Win-Lose sonucu, Süre, QA Notu) ile tüm UI akışını mock verilerle doğrula.
+> - [x] `@react-navigation/native` (Stack + Bottom Tabs) kurulumu.
+> - [x] Ekranların tasarlanması: `LoginScreen`, `DashboardScreen`, `SessionsScreen`, `SessionDetailScreen`.
+> - [x] Yerel veritabanı (`@react-native-async-storage/async-storage`) ile **CRUD** altyapısını kur (Ekle, Listele, Güncelle, Sil).
+> - [x] Manuel test kaydı ekleme (Level Adı, Start/Win-Lose sonucu, Süre, QA Notu) ile tüm UI akışını mock verilerle doğrula.
 
 > [!todo]- 💻 Faz 2: Google Login ve Google Sheets API *(Rubrik: 20 Puan)*
-> - [ ] Google Cloud Console'da proje aç, Google Sheets API'yi etkinleştir, Android OAuth Client ID (Debug SHA-1) oluştur.
-> - [ ] `@react-native-google-signin/google-signin` ile gerçek giriş/çıkış ve oturum kalıcılığı (`AuthContext`).
-> - [ ] Google Sheets API v4 (`spreadsheets.values.append`) servisini yaz ve yerel kayıtları tek tıkla Sheet'e aktar (`Synced / Pending` rozeti).
+> - [x] Google Cloud Console'da proje aç, Google Sheets API'yi etkinleştir, Android OAuth Client ID (Debug SHA-1) oluştur.
+> - [x] `@react-native-google-signin/google-signin` ile gerçek giriş/çıkış ve oturum kalıcılığı (`AuthContext`).
+> - [x] Google Sheets API v4 servisini yaz ve yerel kayıtları proje bazlı otomatik sekmeye 3-tablo (`LD + DEV + ALL DATA`) ve görsel biçimlendirmeyle aktar (`Synced / Pending` rozeti).
 
 > [!todo]- 💻 Faz 3: Native Android Modülleri — Telemetri & FPS *(Rubrik: 15 Puan + Core)*
-> - [ ] Kotlin Native Module köprüsünü oluştur (`TelemetryModule.kt` & `TelemetryPackage.kt`).
-> - [ ] Batarya sıcaklığı (`BatteryManager`), Termal durum (`PowerManager`) ve RAM (`ActivityManager`) okuyucularını yaz.
-> - [ ] `Choreographer` tabanlı FPS ölçüm modülünü yaz ve JS tarafına 1 Hz (saniyede 1) veri akışı sağla.
+> - [x] Kotlin Native Module köprüsünü oluştur (`TelemetryModule.kt` & `TelemetryPackage.kt`).
+> - [x] Batarya sıcaklığı (`BatteryManager`), Termal durum + `getThermalHeadroom` (`PowerManager`) ve RAM (`ActivityManager`) okuyucularını yaz.
+> - [x] `Choreographer` + `VirtualDisplay` (piksel okumasız `32×32`) FPS & takılma (drop) sayacını yaz ve JS tarafına 1 Hz veri akışı sağla.
 
 > [!todo]- 💻 Faz 4: Floating Overlay ve Manuel Level Kontrolü
-> - [ ] `SYSTEM_ALERT_WINDOW` izni kontrolü ve yönlendirme ekranı.
-> - [ ] `ForegroundService` ile oyun üzerinde yüzen kompakt kontrol paneli (Anlık FPS + Sıcaklık göstergesi).
-> - [ ] Overlay butonları: **Start Level** → Süre & Telemetri toplama başlar → **Win** veya **Lose** → Oturum kaydedilir ve özet (Avg/Max Temp, Avg/Min FPS, Avg RAM, Süre) oluşur.
+> - [x] `SYSTEM_ALERT_WINDOW` izni kontrolü ve yönlendirme ekranı.
+> - [x] `ForegroundService` ile oyun üzerinde yüzen, sürüklenebilir ve küçültülebilir **Dynamic Island** kontrol paneli.
+> - [x] Overlay butonları: Proje seçimi (mevcut klasör / yeni proje / projesiz) → **Start Level** → Süre & Telemetri toplama başlar → **Win** veya **Lose** → Oturum kaydedilir ve özet (Avg/Max Temp, Avg FPS, Drops, Avg RAM, Süre) oluşur.
 
 > [!todo]- 💻 Faz 5: Final Cilalama, Release APK ve Sunum
-> - [ ] UI/UX gözden geçirme (yükleme göstergeleri, hata mesajları, boş liste ekranları).
+> - [x] UI/UX gözden geçirme (oyun kokpit koyu teması, `Image` profil fotoğrafı, Proje Klasörleri, filtre çipleri, `RefreshControl`, yükleme/hata/boş durumlar, Android safe-area uyumu).
 > - [ ] `gradlew assembleRelease` ile bilgisayardan bağımsız çalışan Release APK al ve gerçek bir Play Store oyununda test et.
 > - [ ] Sunum notlarını ve kod anlatım akışını hazırla.
 
@@ -89,15 +90,15 @@ baslangic: "13.12.26"
 
 | No | Değerlendirme Kriteri | Puan | Projedeki Karşılığı | Durum |
 | :-: | :--- | :-: | :--- | :-: |
-| 1 | Projenin çalışması ve temel işlevler | 15 | Overlay, manuel Start/Win-Lose, FPS/Sıcaklık/RAM ölçümü, Sheets aktarımı | ⬜ |
-| 2 | React Native temel bileşenlerinin doğru kullanımı | 10 | `FlatList`, `TextInput`, `Modal`, `Switch`, `Pressable`, `ActivityIndicator` | ⬜ |
-| 3 | Ekranlar ve Navigation | 5 | `@react-navigation/native` (Auth Stack + Bottom Tabs + Detail Stack) | ⬜ |
-| 4 | State ve React Hooks kullanımı | 10 | `useState`, `useEffect`, `useCallback`, `useContext`, custom hooks (`useTelemetry`) | ⬜ |
-| 5 | Veri ekleme / silme / güncelleme / listeleme (CRUD) | 10 | Yerel depolamada (`AsyncStorage` / `SQLite`) test kayıtlarını yönetme | ⬜ |
-| 6 | API veya veri kaynağı entegrasyonu | 10 | Google Sheets API v4 (REST) ile senkronizasyon | ⬜ |
-| 7 | Login giriş kısmının olması | 10 | Google Sign-In (`@react-native-google-signin/google-signin`) | ⬜ |
-| 8 | Kullanıcı arayüzü ve kullanılabilirlik (UI/UX) | 10 | Tutarlı koyu tema, izin durum göstergeleri, boş durum (empty state) ve uyarılar | ⬜ |
-| 9 | Kod kalitesi ve proje mimarisi | 10 | `src/` altında katmanlı yapı (`screens`, `components`, `hooks`, `services`, `native`) | ⬜ |
+| 1 | Projenin çalışması ve temel işlevler | 15 | Overlay, manuel Start/Win-Lose, FPS/Sıcaklık/RAM ölçümü, Sheets aktarımı | ✅ |
+| 2 | React Native temel bileşenlerinin doğru kullanımı | 10 | `FlatList`, `TextInput`, `Modal`, `Switch`, `Pressable`, `Image`, `ActivityIndicator`, `RefreshControl` | ✅ |
+| 3 | Ekranlar ve Navigation | 5 | `@react-navigation/native` (Auth Stack + Bottom Tabs + Detail Stack) | ✅ |
+| 4 | State ve React Hooks kullanımı | 10 | `useState`, `useEffect`, `useRef`, `useCallback`, `useMemo`, `useContext`, custom hooks (`useTelemetry`, `useOverlayControl`) | ✅ |
+| 5 | Veri ekleme / silme / güncelleme / listeleme (CRUD) | 10 | Yerel depolamada (`AsyncStorage`) Oturum + Proje Klasörü yönetimi | ✅ |
+| 6 | API veya veri kaynağı entegrasyonu | 10 | Google Sheets API v4 (REST) — proje sekmesi + 3 tablo + görsel biçimlendirme | ✅ |
+| 7 | Login giriş kısmının olması | 10 | Google Sign-In (`@react-native-google-signin/google-signin`) + oturum kalıcılığı | ✅ |
+| 8 | Kullanıcı arayüzü ve kullanılabilirlik (UI/UX) | 10 | Koyu oyun kokpit teması, Dynamic Island HUD, proje klasörleri, boş/hata durumları | ✅ |
+| 9 | Kod kalitesi ve proje mimarisi | 10 | `src/` altında katmanlı yapı + saf Kotlin telemetri/overlay ayrımı | ✅ |
 | 10 | Proje sunumu ve öğrencinin koduna hâkimiyeti | 10 | React yaşam döngüsü, CRUD akışı ve Kotlin-JS köprüsünü net açıklayabilme | ⬜ |
 | | **TOPLAM** | **100** | | |
 

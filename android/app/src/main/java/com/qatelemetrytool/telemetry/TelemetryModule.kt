@@ -100,7 +100,7 @@ class TelemetryModule(
 
     return Arguments.createMap().apply {
       putDouble("fps", fpsMetrics.fps)
-      putInt("droppedFrames", fpsMetrics.droppedFrames)
+      putInt("droppedFrames", fpsMetrics.totalDrops.toInt())
       putDouble("batteryTempC", hardware.batteryTempC)
       putString("thermalStatus", hardware.thermalStatus)
       if (hardware.thermalHeadroom != null) {

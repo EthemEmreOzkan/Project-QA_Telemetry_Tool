@@ -82,11 +82,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
         const response = await GoogleSignin.signInSilently();
 
         if (isMounted && response.type === 'success') {
-          const { id, name, email } = response.data.user;
+          const { id, name, email, photo } = response.data.user;
           setUser({
             id,
             displayName: name ?? email,
             email,
+            photoUrl: photo ?? null,
           });
         }
       } catch {
@@ -129,11 +130,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
       const response = await GoogleSignin.signIn();
 
       if (isSuccessResponse(response)) {
-        const { id, name, email } = response.data.user;
+        const { id, name, email, photo } = response.data.user;
         setUser({
           id,
           displayName: name ?? email,
           email,
+          photoUrl: photo ?? null,
         });
       } else {
         setAuthError(STRINGS.login.signInCancelled);

@@ -1,5 +1,8 @@
 import type { QASession, SessionResult } from '../types/session';
-import type { SheetCellValue, SheetsValueRange } from '../types/sheets';
+import type {
+  BuiltThreeTablePayload,
+  SheetCellValue,
+} from '../types/sheets';
 import { formatSessionDate } from './sessionFormatter';
 
 interface LevelAggregate {
@@ -27,29 +30,23 @@ function buildLogText(session: QASession): string {
   return `${trimmedNotes} (${telemetrySummary})`;
 }
 
-function resolveLevelLabel(
-  session: QASession,
-  hasMultipleGames: boolean,
-): string {
-  if (hasMultipleGames) {
-    return `${session.gameName} - ${session.levelName}`;
-  }
-  return session.levelName;
+export function formatSheetRange(sheetTitle: string, a1Range: string): string {
+  const escaped = sheetTitle.replace(/'/g, "''");
+  return `'${escaped}'!${a1Range}`;
 }
 
-export function buildThreeTableRanges(
+export function buildThreeTablePayload(
   sessions: QASession[],
-): SheetsValueRange[] {
+  sheetTitle: string,
+): BuiltThreeTablePayload {
   const chronological = [...sessions].sort((a, b) =>
     a.createdAt.localeCompare(b.createdAt),
   );
 
-  const uniqueGames = new Set(
-    chronological.map(item => item.gameName.trim().toLowerCase()),
-  );
-  const hasMultipleGames = uniqueGames.size > 1;
-
   const levelMap = new Map<string, LevelAggregate>();
+  const attemptStatuses: SessionResult[] = [];
+  const attemptDrops: number[] = [];
+
   const devRows: SheetCellValue[][] = [
     ['PERFORMANCE (DEV)', '', '', '', '', ''],
     ['PERFORMANS DETAYLARI', '', '', '', '', ''],
@@ -73,8 +70,8 @@ export function buildThreeTableRanges(
   ];
 
   for (const session of chronological) {
-    const levelLabel = resolveLevelLabel(session, hasMultipleGames);
-    const levelKey = `${session.gameName.trim().toLowerCase()}::${session.levelName.trim().toLowerCase()}`;
+    const levelLabel = session.levelName;
+    const levelKey = session.levelName.trim().toLowerCase();
     const formattedDate = formatSessionDate(session.createdAt);
     const statusLabel = formatStatusLabel(session.result);
     const logText = buildLogText(session);
@@ -96,6 +93,9 @@ export function buildThreeTableRanges(
       cumulativeTime: nextCumulativeTime,
       lastUpdated: formattedDate,
     });
+
+    attemptStatuses.push(session.result);
+    attemptDrops.push(session.droppedFrames);
 
     devRows.push([
       levelLabel,
@@ -134,6 +134,7 @@ export function buildThreeTableRanges(
     ],
   ];
 
+  const ldRowStatuses: SessionResult[] = [];
   let runningTotalTime = 0;
   let totalFails = 0;
   let totalWins = 0;
@@ -144,6 +145,7 @@ export function buildThreeTableRanges(
     totalFails += level.failCount;
     totalWins += level.winCount;
     latestUpdated = level.lastUpdated;
+    ldRowStatuses.push(level.lastStatus);
 
     ldRows.push([
       level.levelLabel,
@@ -168,18 +170,25 @@ export function buildThreeTableRanges(
     latestUpdated,
   ]);
 
-  return [
-    {
-      range: `A1:H${ldRows.length}`,
-      values: ldRows,
-    },
-    {
-      range: `J1:O${devRows.length}`,
-      values: devRows,
-    },
-    {
-      range: `Q1:Y${allDataRows.length}`,
-      values: allDataRows,
-    },
-  ];
+  return {
+    ranges: [
+      {
+        range: formatSheetRange(sheetTitle, `A1:H${ldRows.length}`),
+        values: ldRows,
+      },
+      {
+        range: formatSheetRange(sheetTitle, `J1:O${devRows.length}`),
+        values: devRows,
+      },
+      {
+        range: formatSheetRange(sheetTitle, `Q1:Y${allDataRows.length}`),
+        values: allDataRows,
+      },
+    ],
+    ldRowCount: ldRows.length,
+    attemptRowCount: devRows.length,
+    ldRowStatuses,
+    attemptStatuses,
+    attemptDrops,
+  };
 }

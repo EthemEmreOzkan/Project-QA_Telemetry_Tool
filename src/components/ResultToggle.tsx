@@ -35,8 +35,8 @@ function ResultToggle({
           isWin && styles.winOptionActive,
           pressed && styles.pressed,
         ]}>
-        <Text style={[styles.optionText, isWin && styles.activeText]}>
-          {STRINGS.results.win}
+        <Text style={[styles.optionText, isWin && styles.winActiveText]}>
+          ▲ {STRINGS.results.win}
         </Text>
       </Pressable>
 
@@ -50,8 +50,8 @@ function ResultToggle({
           isLose && styles.loseOptionActive,
           pressed && styles.pressed,
         ]}>
-        <Text style={[styles.optionText, isLose && styles.activeText]}>
-          {STRINGS.results.lose}
+        <Text style={[styles.optionText, isLose && styles.loseActiveText]}>
+          ▼ {STRINGS.results.lose}
         </Text>
       </Pressable>
     </View>
@@ -85,12 +85,16 @@ const styles = StyleSheet.create({
     opacity: 0.85,
   },
   optionText: {
-    fontSize: FONT_SIZES.md,
-    fontWeight: '700',
+    fontSize: FONT_SIZES.sm,
+    fontWeight: '800',
+    letterSpacing: 0.8,
     color: COLORS.textSecondary,
   },
-  activeText: {
-    color: COLORS.white,
+  winActiveText: {
+    color: COLORS.success,
+  },
+  loseActiveText: {
+    color: COLORS.danger,
   },
 });
 

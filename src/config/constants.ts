@@ -1,5 +1,6 @@
 export const STORAGE_KEYS = {
   SESSIONS: '@qa_telemetry/sessions_v1',
+  PROJECTS: '@qa_telemetry/projects_v1',
   APP_SETTINGS: '@qa_telemetry/app_settings_v1',
 } as const;
 

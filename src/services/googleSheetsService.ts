@@ -1,5 +1,6 @@
 import { GOOGLE_SHEETS_CONFIG } from '../config/googleAuth';
 import { STRINGS } from '../config/strings';
+import { UNASSIGNED_PROJECT_NAME } from '../types/project';
 import type { QASession } from '../types/session';
 import type {
   SheetsBatchClearRequestBody,
@@ -7,9 +8,12 @@ import type {
   SheetsBatchUpdateResponse,
   SheetsSyncResult,
 } from '../types/sheets';
-import { buildThreeTableRanges } from './sheetsTableBuilder';
+import { buildSheetFormatRequests } from './sheetsFormatBuilder';
+import { buildThreeTablePayload, formatSheetRange } from './sheetsTableBuilder';
 
 const SPREADSHEET_URL_PATTERN = /\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/;
+const ILLEGAL_TAB_CHARS = /[[\]*?:/\\]/g;
+const MAX_TAB_TITLE_LENGTH = 90;
 
 export class SheetsSyncError extends Error {
   readonly statusCode: number | null;
@@ -30,6 +34,16 @@ export function extractSpreadsheetId(rawInput: string): string {
   }
 
   return trimmed;
+}
+
+export function sanitizeSheetTabTitle(projectName: string): string {
+  const cleaned = projectName
+    .replace(ILLEGAL_TAB_CHARS, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_TAB_TITLE_LENGTH);
+
+  return cleaned.length > 0 ? cleaned : UNASSIGNED_PROJECT_NAME;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -59,21 +73,22 @@ function resolveHttpErrorMessage(status: number): string {
   return STRINGS.sheets.genericError;
 }
 
-async function postSheetsJson(
+async function requestSheetsJson(
   endpoint: string,
   accessToken: string,
-  body: object,
+  method: 'GET' | 'POST',
+  body?: object,
 ): Promise<unknown> {
   let response: Response;
 
   try {
     response = await fetch(endpoint, {
-      method: 'POST',
+      method,
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(body),
+      body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
     throw new SheetsSyncError(STRINGS.sheets.networkError);
@@ -93,16 +108,100 @@ async function postSheetsJson(
   }
 }
 
+interface ExistingSheetTab {
+  sheetId: number;
+  title: string;
+}
+
+function parseSheetTabs(payload: unknown): ExistingSheetTab[] {
+  if (!isRecord(payload) || !Array.isArray(payload.sheets)) {
+    return [];
+  }
+
+  const tabs: ExistingSheetTab[] = [];
+  for (const sheet of payload.sheets) {
+    if (!isRecord(sheet) || !isRecord(sheet.properties)) {
+      continue;
+    }
+    const { sheetId, title } = sheet.properties;
+    if (typeof sheetId === 'number' && typeof title === 'string') {
+      tabs.push({ sheetId, title });
+    }
+  }
+  return tabs;
+}
+
+function parseAddedSheetId(payload: unknown): number | null {
+  if (!isRecord(payload) || !Array.isArray(payload.replies)) {
+    return null;
+  }
+
+  const firstReply = payload.replies[0];
+  if (
+    !isRecord(firstReply) ||
+    !isRecord(firstReply.addSheet) ||
+    !isRecord(firstReply.addSheet.properties)
+  ) {
+    return null;
+  }
+
+  const { sheetId } = firstReply.addSheet.properties;
+  return typeof sheetId === 'number' ? sheetId : null;
+}
+
+async function ensureProjectSheetTab(
+  encodedId: string,
+  accessToken: string,
+  desiredTitle: string,
+): Promise<ExistingSheetTab> {
+  const metadataEndpoint = `${GOOGLE_SHEETS_CONFIG.BASE_URL}/${encodedId}?fields=sheets.properties(sheetId,title)`;
+  const metadataJson = await requestSheetsJson(
+    metadataEndpoint,
+    accessToken,
+    'GET',
+  );
+  const existingTabs = parseSheetTabs(metadataJson);
+
+  const matched = existingTabs.find(
+    tab => tab.title.toLowerCase() === desiredTitle.toLowerCase(),
+  );
+  if (matched) {
+    return matched;
+  }
+
+  const batchEndpoint = `${GOOGLE_SHEETS_CONFIG.BASE_URL}/${encodedId}:batchUpdate`;
+  const addReply = await requestSheetsJson(batchEndpoint, accessToken, 'POST', {
+    requests: [
+      {
+        addSheet: {
+          properties: {
+            title: desiredTitle,
+          },
+        },
+      },
+    ],
+  });
+
+  const createdSheetId = parseAddedSheetId(addReply);
+  if (createdSheetId === null) {
+    throw new SheetsSyncError(STRINGS.sheets.genericError);
+  }
+
+  return { sheetId: createdSheetId, title: desiredTitle };
+}
+
 interface SyncSessionsParams {
   spreadsheetId: string;
   accessToken: string;
   sessions: QASession[];
+  projectName: string;
 }
 
 export async function syncSessionsToSheet({
   spreadsheetId,
   accessToken,
   sessions,
+  projectName,
 }: SyncSessionsParams): Promise<SheetsSyncResult> {
   const cleanSpreadsheetId = extractSpreadsheetId(spreadsheetId);
 
@@ -115,25 +214,43 @@ export async function syncSessionsToSheet({
   }
 
   const encodedId = encodeURIComponent(cleanSpreadsheetId);
+  const desiredTitle = sanitizeSheetTabTitle(projectName);
+  const targetTab = await ensureProjectSheetTab(
+    encodedId,
+    accessToken,
+    desiredTitle,
+  );
+
   const clearEndpoint = `${GOOGLE_SHEETS_CONFIG.BASE_URL}/${encodedId}/values:batchClear`;
-  const updateEndpoint = `${GOOGLE_SHEETS_CONFIG.BASE_URL}/${encodedId}/values:batchUpdate`;
-
   const clearBody: SheetsBatchClearRequestBody = {
-    ranges: [...GOOGLE_SHEETS_CONFIG.CLEAR_RANGES],
+    ranges: GOOGLE_SHEETS_CONFIG.CLEAR_RANGES.map(colRange =>
+      formatSheetRange(targetTab.title, colRange),
+    ),
   };
-  await postSheetsJson(clearEndpoint, accessToken, clearBody);
+  await requestSheetsJson(clearEndpoint, accessToken, 'POST', clearBody);
 
-  const tableRanges = buildThreeTableRanges(sessions);
+  const payload = buildThreeTablePayload(sessions, targetTab.title);
+  const valuesUpdateEndpoint = `${GOOGLE_SHEETS_CONFIG.BASE_URL}/${encodedId}/values:batchUpdate`;
   const updateBody: SheetsBatchUpdateRequestBody = {
     valueInputOption: GOOGLE_SHEETS_CONFIG.VALUE_INPUT_OPTION,
-    data: tableRanges,
+    data: payload.ranges,
   };
+  const updateJson = await requestSheetsJson(
+    valuesUpdateEndpoint,
+    accessToken,
+    'POST',
+    updateBody,
+  );
 
-  const json = await postSheetsJson(updateEndpoint, accessToken, updateBody);
-  const totalUpdatedRows = parseTotalUpdatedRows(json);
+  const formatEndpoint = `${GOOGLE_SHEETS_CONFIG.BASE_URL}/${encodedId}:batchUpdate`;
+  const formatRequests = buildSheetFormatRequests(targetTab.sheetId, payload);
+  await requestSheetsJson(formatEndpoint, accessToken, 'POST', {
+    requests: formatRequests,
+  });
 
   return {
     syncedCount: sessions.length,
-    totalUpdatedRows,
+    sheetTitle: targetTab.title,
+    totalUpdatedRows: parseTotalUpdatedRows(updateJson),
   };
 }

@@ -5,7 +5,13 @@ import { DarkTheme, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STRINGS } from '../config/strings';
-import { COLORS, FONT_SIZES, LAYOUT, SPACING } from '../config/theme';
+import {
+  BORDER_RADII,
+  COLORS,
+  FONT_SIZES,
+  LAYOUT,
+  SPACING,
+} from '../config/theme';
 import { useAuth } from '../context/AuthContext';
 import DashboardScreen from '../screens/DashboardScreen';
 import LoginScreen from '../screens/LoginScreen';
@@ -40,13 +46,17 @@ interface TabIconProps {
 
 function renderDashboardIcon({ focused }: TabIconProps) {
   return (
-    <Text style={[styles.tabIcon, focused && styles.tabIconFocused]}>◉</Text>
+    <View style={[styles.tabIconPill, focused && styles.tabIconPillFocused]}>
+      <Text style={[styles.tabIcon, focused && styles.tabIconFocused]}>◉</Text>
+    </View>
   );
 }
 
 function renderSessionsIcon({ focused }: TabIconProps) {
   return (
-    <Text style={[styles.tabIcon, focused && styles.tabIconFocused]}>☰</Text>
+    <View style={[styles.tabIconPill, focused && styles.tabIconPillFocused]}>
+      <Text style={[styles.tabIcon, focused && styles.tabIconFocused]}>☰</Text>
+    </View>
   );
 }
 
@@ -69,7 +79,7 @@ function MainTabNavigator() {
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: COLORS.primary,
+        tabBarActiveTintColor: COLORS.accent,
         tabBarInactiveTintColor: COLORS.textMuted,
         tabBarStyle,
         tabBarLabelStyle: styles.tabBarLabel,
@@ -147,12 +157,20 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.xs,
     fontWeight: '600',
   },
+  tabIconPill: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 2,
+    borderRadius: BORDER_RADII.full,
+  },
+  tabIconPillFocused: {
+    backgroundColor: COLORS.accentMuted,
+  },
   tabIcon: {
-    fontSize: FONT_SIZES.lg,
+    fontSize: FONT_SIZES.md,
     color: COLORS.textMuted,
   },
   tabIconFocused: {
-    color: COLORS.primary,
+    color: COLORS.accent,
   },
   stackHeader: {
     backgroundColor: COLORS.surface,
