@@ -1,10 +1,18 @@
-export type ThermalStatus = 'NORMAL' | 'WARM' | 'HOT';
+export type ThermalStatus =
+  | 'NONE'
+  | 'LIGHT'
+  | 'MODERATE'
+  | 'SEVERE'
+  | 'CRITICAL';
 
 export interface TelemetrySnapshot {
   fps: number;
-  tempC: number;
-  ramMb: number;
-  totalRamMb: number;
+  droppedFrames: number;
+  batteryTempC: number;
   thermalStatus: ThermalStatus;
-  sampleCount: number;
+  thermalHeadroom: number | null;
+  usedRamMb: number;
+  availableRamMb: number;
+  totalRamMb: number;
+  timestamp: number;
 }

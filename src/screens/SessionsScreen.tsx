@@ -24,9 +24,11 @@ import {
   LAYOUT,
   SPACING,
 } from '../config/theme';
+import { useAuth } from '../context/AuthContext';
 import { useSessions } from '../context/SessionContext';
 import { ROUTES } from '../navigation/routes';
 import type { AppStackParamList, MainTabParamList } from '../navigation/routes';
+import { syncSessionsToSheet } from '../services/googleSheetsService';
 import type { CreateSessionInput, QASession } from '../types/session';
 
 type SessionsScreenProps = CompositeScreenProps<
@@ -43,17 +45,30 @@ function ItemSeparator() {
 }
 
 function SessionsScreen({ navigation }: SessionsScreenProps) {
+  const { getAccessToken } = useAuth();
   const {
     sessions,
+    appSettings,
     isLoading,
     error,
     refreshSessions,
     addSession,
     removeSession,
+    markSessionsAsSynced,
   } = useSessions();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddModalVisible, setIsAddModalVisible] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncSuccessMessage, setSyncSuccessMessage] = useState<string | null>(
+    null,
+  );
+
+  const pendingSessions = useMemo(
+    () => sessions.filter(session => !session.isSynced),
+    [sessions],
+  );
 
   const filteredSessions = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -117,6 +132,49 @@ function SessionsScreen({ navigation }: SessionsScreenProps) {
 
   async function handleAddSessionSubmit(input: CreateSessionInput) {
     await addSession(input);
+    setSyncSuccessMessage(null);
+  }
+
+  async function handleSyncPendingPress() {
+    if (isSyncing) {
+      return;
+    }
+
+    if (pendingSessions.length === 0) {
+      setSyncError(STRINGS.sheets.noPendingSessions);
+      return;
+    }
+
+    if (!appSettings.googleSheetId.trim()) {
+      setSyncError(STRINGS.sheets.missingSheetIdError);
+      return;
+    }
+
+    setIsSyncing(true);
+    setSyncError(null);
+    setSyncSuccessMessage(null);
+
+    try {
+      const accessToken = await getAccessToken();
+      const result = await syncSessionsToSheet({
+        spreadsheetId: appSettings.googleSheetId,
+        accessToken,
+        sessions,
+      });
+
+      await markSessionsAsSynced(pendingSessions.map(item => item.id));
+      setSyncSuccessMessage(
+        `${result.syncedCount} ${STRINGS.sheets.syncSuccessSuffix}`,
+      );
+    } catch (syncFailure) {
+      const message =
+        syncFailure instanceof Error
+          ? syncFailure.message
+          : STRINGS.sheets.genericError;
+      setSyncError(message);
+    } finally {
+      setIsSyncing(false);
+    }
   }
 
   function renderBody() {
@@ -204,6 +262,53 @@ function SessionsScreen({ navigation }: SessionsScreenProps) {
           <Text style={styles.addButtonText}>+</Text>
         </Pressable>
       </View>
+
+      <View style={styles.syncBar}>
+        <Text style={styles.syncStatusText}>
+          {pendingSessions.length > 0
+            ? `${pendingSessions.length} ${STRINGS.sessions.pendingCountSuffix}`
+            : STRINGS.sessions.allSyncedText}
+        </Text>
+
+        <Pressable
+          accessibilityRole="button"
+          disabled={isSyncing || pendingSessions.length === 0}
+          onPress={handleSyncPendingPress}
+          style={({ pressed }) => [
+            styles.syncButton,
+            pendingSessions.length === 0 && styles.syncButtonDisabled,
+            pressed && styles.syncButtonPressed,
+          ]}>
+          {isSyncing ? (
+            <ActivityIndicator color={COLORS.white} size="small" />
+          ) : (
+            <Text style={styles.syncButtonText}>
+              {STRINGS.sessions.syncButton}
+            </Text>
+          )}
+        </Pressable>
+      </View>
+
+      {syncError ? (
+        <View style={styles.syncBannerError}>
+          <Text style={styles.syncErrorText}>{syncError}</Text>
+          <Pressable
+            accessibilityRole="button"
+            disabled={isSyncing}
+            onPress={handleSyncPendingPress}
+            style={styles.syncRetryLink}>
+            <Text style={styles.syncRetryText}>
+              {STRINGS.sessions.retryButton}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {syncSuccessMessage ? (
+        <View style={styles.syncBannerSuccess}>
+          <Text style={styles.syncSuccessText}>{syncSuccessMessage}</Text>
+        </View>
+      ) : null}
 
       {renderBody()}
 
@@ -302,6 +407,80 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.md,
     fontWeight: '600',
     color: COLORS.white,
+  },
+  syncBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: SPACING.lg,
+    marginBottom: SPACING.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: BORDER_RADII.sm,
+    gap: SPACING.sm,
+  },
+  syncStatusText: {
+    flex: 1,
+    fontSize: FONT_SIZES.sm,
+    color: COLORS.textSecondary,
+    fontWeight: '500',
+  },
+  syncButton: {
+    minHeight: LAYOUT.minTouchTarget,
+    paddingHorizontal: SPACING.md,
+    borderRadius: BORDER_RADII.sm,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  syncButtonPressed: {
+    backgroundColor: COLORS.primaryPressed,
+  },
+  syncButtonDisabled: {
+    opacity: 0.45,
+  },
+  syncButtonText: {
+    fontSize: FONT_SIZES.sm,
+    fontWeight: '700',
+    color: COLORS.white,
+  },
+  syncBannerError: {
+    marginHorizontal: SPACING.lg,
+    marginBottom: SPACING.md,
+    padding: SPACING.md,
+    borderRadius: BORDER_RADII.sm,
+    backgroundColor: COLORS.dangerMuted,
+    gap: SPACING.xs,
+  },
+  syncErrorText: {
+    fontSize: FONT_SIZES.sm,
+    color: COLORS.white,
+  },
+  syncRetryLink: {
+    alignSelf: 'flex-start',
+    minHeight: LAYOUT.minTouchTarget,
+    justifyContent: 'center',
+  },
+  syncRetryText: {
+    fontSize: FONT_SIZES.sm,
+    fontWeight: '700',
+    color: COLORS.white,
+    textDecorationLine: 'underline',
+  },
+  syncBannerSuccess: {
+    marginHorizontal: SPACING.lg,
+    marginBottom: SPACING.md,
+    padding: SPACING.md,
+    borderRadius: BORDER_RADII.sm,
+    backgroundColor: COLORS.successMuted,
+  },
+  syncSuccessText: {
+    fontSize: FONT_SIZES.sm,
+    color: COLORS.white,
+    fontWeight: '600',
   },
 });
 

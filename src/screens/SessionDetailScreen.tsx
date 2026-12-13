@@ -23,9 +23,11 @@ import {
   LAYOUT,
   SPACING,
 } from '../config/theme';
+import { useAuth } from '../context/AuthContext';
 import { useSessions } from '../context/SessionContext';
 import { ROUTES } from '../navigation/routes';
 import type { AppStackParamList } from '../navigation/routes';
+import { syncSessionsToSheet } from '../services/googleSheetsService';
 import {
   formatDuration,
   formatSessionDate,
@@ -39,14 +41,24 @@ type SessionDetailScreenProps = NativeStackScreenProps<
 
 function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
   const { sessionId } = route.params;
-  const { getSessionById, editSession, removeSession } = useSessions();
+  const { getAccessToken } = useAuth();
+  const {
+    sessions,
+    appSettings,
+    getSessionById,
+    editSession,
+    removeSession,
+    markSessionsAsSynced,
+  } = useSessions();
   const session = getSessionById(sessionId);
 
   const [levelName, setLevelName] = useState(session?.levelName ?? '');
   const [result, setResult] = useState<SessionResult>(session?.result ?? 'WIN');
   const [qaNotes, setQaNotes] = useState(session?.qaNotes ?? '');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
 
   if (!session) {
     return (
@@ -78,7 +90,7 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
   const currentSessionId = session.id;
 
   async function handleSavePress() {
-    if (isSaving) {
+    if (isSaving || isSyncing) {
       return;
     }
 
@@ -88,6 +100,7 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
     }
 
     setErrorMessage(null);
+    setSyncMessage(null);
     setIsSaving(true);
 
     try {
@@ -101,6 +114,45 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
       setErrorMessage(STRINGS.sessionDetail.updateError);
     } finally {
       setIsSaving(false);
+    }
+  }
+
+  async function handleSyncSinglePress() {
+    if (isSaving || isSyncing) {
+      return;
+    }
+
+    if (!appSettings.googleSheetId.trim()) {
+      setErrorMessage(STRINGS.sheets.missingSheetIdError);
+      return;
+    }
+
+    setErrorMessage(null);
+    setSyncMessage(null);
+    setIsSyncing(true);
+
+    try {
+      const accessToken = await getAccessToken();
+      const result = await syncSessionsToSheet({
+        spreadsheetId: appSettings.googleSheetId,
+        accessToken,
+        sessions,
+      });
+      const pendingIds = sessions
+        .filter(item => !item.isSynced)
+        .map(item => item.id);
+      await markSessionsAsSynced(
+        pendingIds.length > 0 ? pendingIds : [currentSessionId],
+      );
+      setSyncMessage(`${result.syncedCount} ${STRINGS.sheets.syncSuccessSuffix}`);
+    } catch (syncFailure) {
+      const message =
+        syncFailure instanceof Error
+          ? syncFailure.message
+          : STRINGS.sheets.genericError;
+      setErrorMessage(message);
+    } finally {
+      setIsSyncing(false);
     }
   }
 
@@ -196,6 +248,11 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
                 value={`${session.avgRamMb}`}
                 unit={STRINGS.dashboard.ramUnit}
               />
+              <MetricCard
+                label={STRINGS.sessionDetail.dropsLabel}
+                value={`${session.droppedFrames}`}
+                tone={session.droppedFrames > 0 ? 'warning' : 'success'}
+              />
             </View>
           </View>
 
@@ -252,9 +309,13 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
               <Text style={styles.errorText}>{errorMessage}</Text>
             ) : null}
 
+            {syncMessage ? (
+              <Text style={styles.successText}>{syncMessage}</Text>
+            ) : null}
+
             <Pressable
               accessibilityRole="button"
-              disabled={isSaving}
+              disabled={isSaving || isSyncing}
               onPress={handleSavePress}
               style={({ pressed }) => [
                 styles.primaryButton,
@@ -269,9 +330,28 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
               )}
             </Pressable>
 
+            {!session.isSynced ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={isSaving || isSyncing}
+                onPress={handleSyncSinglePress}
+                style={({ pressed }) => [
+                  styles.syncButton,
+                  pressed && styles.syncButtonPressed,
+                ]}>
+                {isSyncing ? (
+                  <ActivityIndicator color={COLORS.white} size="small" />
+                ) : (
+                  <Text style={styles.syncButtonText}>
+                    {STRINGS.sessionDetail.syncSingleButton}
+                  </Text>
+                )}
+              </Pressable>
+            ) : null}
+
             <Pressable
               accessibilityRole="button"
-              disabled={isSaving}
+              disabled={isSaving || isSyncing}
               onPress={handleDeletePress}
               style={({ pressed }) => [
                 styles.dangerButton,
@@ -439,6 +519,29 @@ const styles = StyleSheet.create({
   },
   notFoundButton: {
     marginTop: SPACING.sm,
+  },
+  successText: {
+    fontSize: FONT_SIZES.sm,
+    color: COLORS.success,
+    fontWeight: '500',
+  },
+  syncButton: {
+    minHeight: LAYOUT.minTouchTarget,
+    borderRadius: BORDER_RADII.sm,
+    backgroundColor: COLORS.successMuted,
+    borderWidth: 1,
+    borderColor: COLORS.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.lg,
+  },
+  syncButtonPressed: {
+    opacity: 0.85,
+  },
+  syncButtonText: {
+    fontSize: FONT_SIZES.md,
+    fontWeight: '700',
+    color: COLORS.white,
   },
 });
 

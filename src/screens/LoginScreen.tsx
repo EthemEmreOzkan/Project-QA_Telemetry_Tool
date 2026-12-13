@@ -17,10 +17,10 @@ import {
 import { useAuth } from '../context/AuthContext';
 
 function LoginScreen() {
-  const { isSigningIn, authError, signInWithMockGoogle } = useAuth();
+  const { isSigningIn, authError, signInWithGoogle } = useAuth();
 
   async function handleGoogleSignInPress() {
-    await signInWithMockGoogle();
+    await signInWithGoogle();
   }
 
   return (
@@ -62,8 +62,6 @@ function LoginScreen() {
               </Text>
             )}
           </Pressable>
-
-          <Text style={styles.mockNote}>{STRINGS.login.mockNote}</Text>
         </View>
       </View>
     </SafeAreaView>
@@ -156,12 +154,6 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.md,
     fontWeight: '700',
     color: COLORS.white,
-  },
-  mockNote: {
-    fontSize: FONT_SIZES.xs,
-    color: COLORS.textMuted,
-    textAlign: 'center',
-    lineHeight: 18,
   },
 });
 

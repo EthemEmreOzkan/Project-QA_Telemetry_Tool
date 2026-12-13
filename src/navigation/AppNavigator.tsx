@@ -1,9 +1,11 @@
-import { StyleSheet, Text } from 'react-native';
+import { useMemo } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { DarkTheme, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STRINGS } from '../config/strings';
-import { COLORS, FONT_SIZES, LAYOUT } from '../config/theme';
+import { COLORS, FONT_SIZES, LAYOUT, SPACING } from '../config/theme';
 import { useAuth } from '../context/AuthContext';
 import DashboardScreen from '../screens/DashboardScreen';
 import LoginScreen from '../screens/LoginScreen';
@@ -49,13 +51,27 @@ function renderSessionsIcon({ focused }: TabIconProps) {
 }
 
 function MainTabNavigator() {
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, SPACING.sm);
+
+  const tabBarStyle = useMemo(
+    () => [
+      styles.tabBar,
+      {
+        height: LAYOUT.tabBarHeight + bottomInset,
+        paddingBottom: bottomInset,
+      },
+    ],
+    [bottomInset],
+  );
+
   return (
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: COLORS.primary,
         tabBarInactiveTintColor: COLORS.textMuted,
-        tabBarStyle: styles.tabBar,
+        tabBarStyle,
         tabBarLabelStyle: styles.tabBarLabel,
       }}>
       <Tab.Screen
@@ -79,7 +95,16 @@ function MainTabNavigator() {
 }
 
 function AppNavigator() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isCheckingSession } = useAuth();
+
+  if (isCheckingSession) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={COLORS.primary} />
+        <Text style={styles.loadingText}>{STRINGS.app.checkingSession}</Text>
+      </View>
+    );
+  }
 
   return (
     <NavigationContainer theme={APP_NAVIGATION_THEME}>
@@ -113,12 +138,10 @@ function AppNavigator() {
 
 const styles = StyleSheet.create({
   tabBar: {
-    height: LAYOUT.tabBarHeight,
     backgroundColor: COLORS.surface,
     borderTopColor: COLORS.border,
     borderTopWidth: 1,
-    paddingBottom: 6,
-    paddingTop: 6,
+    paddingTop: SPACING.sm,
   },
   tabBarLabel: {
     fontSize: FONT_SIZES.xs,
@@ -141,6 +164,17 @@ const styles = StyleSheet.create({
   },
   stackContent: {
     backgroundColor: COLORS.background,
+  },
+  loadingContainer: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.md,
+  },
+  loadingText: {
+    fontSize: FONT_SIZES.sm,
+    color: COLORS.textSecondary,
   },
 });
 

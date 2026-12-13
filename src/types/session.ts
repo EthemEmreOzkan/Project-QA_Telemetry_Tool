@@ -7,6 +7,7 @@ export interface QASession {
   result: SessionResult;
   durationSec: number;
   avgFps: number;
+  droppedFrames: number;
   avgTempC: number;
   maxTempC: number;
   avgRamMb: number;
@@ -21,6 +22,7 @@ export interface CreateSessionInput {
   result: SessionResult;
   durationSec: number;
   avgFps: number;
+  droppedFrames: number;
   avgTempC: number;
   maxTempC: number;
   avgRamMb: number;

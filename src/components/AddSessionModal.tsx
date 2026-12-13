@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   DEFAULT_MANUAL_TELEMETRY,
   VALIDATION_LIMITS,
@@ -33,6 +34,7 @@ interface AddSessionModalProps {
 }
 
 function AddSessionModal({ visible, onClose, onSubmit }: AddSessionModalProps) {
+  const insets = useSafeAreaInsets();
   const [gameName, setGameName] = useState('');
   const [levelName, setLevelName] = useState('');
   const [result, setResult] = useState<SessionResult>('WIN');
@@ -40,6 +42,14 @@ function AddSessionModal({ visible, onClose, onSubmit }: AddSessionModalProps) {
   const [qaNotes, setQaNotes] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  const sheetStyle = useMemo(
+    () => [
+      styles.sheet,
+      { paddingBottom: Math.max(insets.bottom, SPACING.lg) + SPACING.sm },
+    ],
+    [insets.bottom],
+  );
 
   function resetForm() {
     setGameName('');
@@ -104,6 +114,7 @@ function AddSessionModal({ visible, onClose, onSubmit }: AddSessionModalProps) {
         result,
         durationSec,
         avgFps: DEFAULT_MANUAL_TELEMETRY.AVG_FPS,
+        droppedFrames: DEFAULT_MANUAL_TELEMETRY.DROPPED_FRAMES,
         avgTempC: DEFAULT_MANUAL_TELEMETRY.AVG_TEMP_C,
         maxTempC: DEFAULT_MANUAL_TELEMETRY.MAX_TEMP_C,
         avgRamMb: DEFAULT_MANUAL_TELEMETRY.AVG_RAM_MB,
@@ -128,7 +139,7 @@ function AddSessionModal({ visible, onClose, onSubmit }: AddSessionModalProps) {
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View style={sheetStyle}>
           <Text style={styles.title}>{STRINGS.addSessionModal.title}</Text>
 
           <ScrollView

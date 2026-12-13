@@ -2,6 +2,7 @@ export const STRINGS = {
   app: {
     name: 'QA Telemetry Tool',
     subtitle: 'Android Oyun Performans ve QA Test Takip Aracı',
+    checkingSession: 'Oturum kontrol ediliyor...',
   },
   tabs: {
     dashboard: 'Kontrol Paneli',
@@ -13,11 +14,19 @@ export const STRINGS = {
   login: {
     headline: 'Oyun Testlerini Hızlandır',
     description:
-      'Yayındaki Android oyunlarının FPS, sıcaklık ve RAM metriklerini ölç; test oturumlarını düzenli olarak kaydet.',
+      'Yayındaki Android oyunlarının FPS, sıcaklık ve RAM metriklerini ölç; test oturumlarını Google Sheets dosyana aktar.',
     googleSignInButton: 'Google ile Giriş Yap',
     signingIn: 'Giriş yapılıyor...',
-    mockNote: 'Faz 1: Mock giriş modu aktif. Gerçek Google OAuth Faz 2 aşamasında eklenecektir.',
     signInError: 'Giriş yapılırken bir hata oluştu. Lütfen tekrar deneyin.',
+    signInCancelled: 'Google ile giriş işlemi iptal edildi.',
+    signInInProgress: 'Giriş işlemi zaten devam ediyor.',
+    playServicesUnavailable:
+      'Google Play Hizmetleri bu cihazda kullanılamıyor veya güncel değil.',
+    notConfiguredError:
+      'Google OAuth Web Client ID henüz ayarlanmadı. src/config/googleAuth.ts dosyasını güncelleyin.',
+    tokenError:
+      'Google erişim izni alınamadı. Lütfen çıkış yapıp tekrar giriş yapın.',
+    signOutError: 'Çıkış yapılırken bir hata oluştu. Lütfen tekrar deneyin.',
   },
   dashboard: {
     greetingPrefix: 'Aktif Kullanıcı:',
@@ -25,24 +34,58 @@ export const STRINGS = {
     configSectionTitle: 'Test Yapılandırması',
     gameNameLabel: 'Oyun Adı',
     gameNamePlaceholder: 'Örn. Block Blast, Clash Royale',
-    sheetIdLabel: 'Google Sheet ID',
-    sheetIdPlaceholder: 'Google Sheets dosya kimliğini girin',
+    sheetIdLabel: 'Google Sheet ID veya Linki',
+    sheetIdPlaceholder: 'Sheet ID veya Google Sheets bağlantısını yapıştırın',
+    saveSettingsButton: 'Ayarları Kaydet',
+    settingsSavedMessage: 'Ayarlar kaydedildi.',
+    settingsSaveError: 'Ayarlar kaydedilirken bir hata oluştu.',
     overlaySectionTitle: 'Yüzen Kontrol Paneli (Overlay)',
     overlayToggleLabel: 'Overlay Aktif',
-    overlayStatusActive: 'Mock telemetri akışı çalışıyor (1 Hz)',
-    overlayStatusInactive: 'Overlay kapalı — başlatmak için anahtarı açın',
-    telemetrySectionTitle: 'Canlı Telemetri (Mock)',
+    overlayStatusActive: 'Yüzen panel aktif — oyuna geçip Start / Win / Lose kullanabilirsiniz',
+    overlayStatusInactive: 'Overlay kapalı — oyun üstünde paneli açmak için anahtarı açın',
+    gameFpsModeLabel: 'Gerçek Oyun FPS (VirtualDisplay)',
+    gameFpsModeDescription:
+      'Açıkken MediaProjection 32×32 kare sayacıyla gerçek oyun FPS ve dropları ölçülür; kapalıyken izinsiz UI/VSync modu kullanılır.',
+    overlayCaptureCancelled:
+      'Ekran yakalama onayı iptal edildi. İzinsiz mod için "Gerçek Oyun FPS" anahtarını kapatıp tekrar deneyebilirsiniz.',
+    overlayPermissionLabel: 'Üstte Gösterme İzni',
+    overlayPermissionGranted: 'İzin Verildi',
+    overlayPermissionRequired: 'İzin Gerekli',
+    openOverlaySettingsButton: 'İzin Ayarlarını Aç',
+    overlayPermissionAlertTitle: 'Overlay İzni Gerekli',
+    overlayPermissionAlertMessage:
+      'Oyunların üzerinde canlı FPS, sıcaklık ve Start/Win/Lose panelini gösterebilmek için "Diğer uygulamaların üzerinde göster" izni gerekiyor.',
+    notificationPermissionTitle: 'Bildirim İzni',
+    notificationPermissionMessage:
+      'Yüzen telemetri paneli arka planda çalışırken kalıcı durum bildirimi gösterebilmek için bildirim izni önerilir.',
+    permissionAllowButton: 'İzin Ver',
+    overlayUnavailableError:
+      'Native overlay modülü bulunamadı. Android uygulamasını yeniden derleyin (npm run android).',
+    overlayPermissionOpenError: 'Android izin ayarları ekranı açılamadı.',
+    overlayStatusReadError: 'Overlay durumu okunamadı.',
+    overlayStartError: 'Overlay servisi başlatılamadı. İzinleri kontrol edip tekrar deneyin.',
+    telemetrySectionTitle: 'Canlı Cihaz Telemetrisi (1 Hz)',
+    telemetryLiveBadge: 'CANLI',
+    telemetryWaitingValue: '--',
+    telemetryUnavailableError:
+      'Native telemetri modülü bulunamadı. Android uygulamasını yeniden derleyin (npm run android).',
+    telemetryReadError: 'Donanım telemetri verisi okunurken bir hata oluştu.',
     fpsLabel: 'Anlık FPS',
     fpsUnit: 'FPS',
-    tempLabel: 'Cihaz Sıcaklığı',
+    droppedFramesPrefix: 'Frame Drop:',
+    tempLabel: 'Batarya Sıcaklığı',
     tempUnit: '°C',
+    thermalHeadroomLabel: 'Thermal Headroom',
+    thermalHeadroomUnsupported: 'Desteklenmiyor',
     ramLabel: 'Kullanılan RAM',
     ramUnit: 'MB',
-    thermalStatusPrefix: 'Termal Durum:',
-    thermalNormal: 'Normal',
-    thermalWarm: 'Ilık',
-    thermalHot: 'Yüksek',
-    elapsedSamplesPrefix: 'Örnek Sayısı:',
+    availableRamPrefix: 'Boş:',
+    thermalBadgeLabel: 'Termal Durum',
+    thermalNone: 'NONE',
+    thermalLight: 'LIGHT',
+    thermalModerate: 'MODERATE',
+    thermalSevere: 'SEVERE',
+    thermalCritical: 'CRITICAL',
   },
   sessions: {
     searchPlaceholder: 'Oyun adına göre ara...',
@@ -63,6 +106,22 @@ export const STRINGS = {
     syncedBadge: 'Synced',
     pendingBadge: 'Pending',
     durationSuffix: 'sn',
+    syncButton: "Sheet'e Aktar",
+    allSyncedText: 'Tüm oturumlar senkronize edildi.',
+    pendingCountSuffix: 'bekleyen kayıt',
+  },
+  sheets: {
+    missingSheetIdError:
+      'Aktarım için önce Kontrol Paneli ekranından Google Sheet ID girip kaydedin.',
+    noPendingSessions: 'Aktarılacak bekleyen oturum bulunmuyor.',
+    unauthorizedError:
+      'Google Sheets erişim yetkisi reddedildi. Çıkış yapıp tekrar giriş yapın veya tablo paylaşım izinlerini kontrol edin.',
+    notFoundError:
+      'Google Sheet dosyası bulunamadı. Kontrol Paneli ekranındaki Sheet ID değerini kontrol edin.',
+    networkError:
+      'Google Sheets sunucusuna ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.',
+    genericError: 'Google Sheets aktarımı sırasında beklenmeyen bir hata oluştu.',
+    syncSuccessSuffix: "kayıt Google Sheets'e (LD + DEV + ALL DATA) aktarıldı.",
   },
   addSessionModal: {
     title: 'Yeni Test Oturumu',
@@ -79,7 +138,8 @@ export const STRINGS = {
     cancelButton: 'İptal',
     validationGameNameRequired: 'Oyun adı boş bırakılamaz.',
     validationLevelNameRequired: 'Level adı boş bırakılamaz.',
-    validationDurationInvalid: 'Süre 1 ile 86400 saniye arasında geçerli bir sayı olmalıdır.',
+    validationDurationInvalid:
+      'Süre 1 ile 86400 saniye arasında geçerli bir sayı olmalıdır.',
     saveError: 'Kayıt eklenirken bir hata oluştu. Lütfen tekrar deneyin.',
   },
   sessionDetail: {
@@ -91,6 +151,7 @@ export const STRINGS = {
     createdAtLabel: 'Tarih',
     durationLabel: 'Süre',
     avgFpsLabel: 'Ort. FPS',
+    dropsLabel: 'Frame Drops',
     avgTempLabel: 'Ort. Sıcaklık',
     maxTempLabel: 'Maks. Sıcaklık',
     avgRamLabel: 'Ort. RAM',
@@ -100,6 +161,7 @@ export const STRINGS = {
     qaNotesLabel: 'QA Notları',
     qaNotesPlaceholder: 'Test notlarını güncelleyin...',
     saveChangesButton: 'Değişiklikleri Kaydet',
+    syncSingleButton: "Bu Oturumu Sheet'e Aktar",
     deleteSessionButton: 'Oturumu Sil',
     validationLevelNameRequired: 'Level adı boş bırakılamaz.',
     updateError: 'Değişiklikler kaydedilirken bir hata oluştu.',

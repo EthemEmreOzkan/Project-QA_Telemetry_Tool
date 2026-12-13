@@ -73,6 +73,8 @@ function SessionListItemComponent({
           {session.avgFps.toFixed(1)} {STRINGS.dashboard.fpsUnit}
         </Text>
         <Text style={styles.metricSeparator}>•</Text>
+        <Text style={styles.metricText}>{session.droppedFrames} drop</Text>
+        <Text style={styles.metricSeparator}>•</Text>
         <Text style={styles.metricText}>
           {session.avgTempC.toFixed(1)} {STRINGS.dashboard.tempUnit}
         </Text>

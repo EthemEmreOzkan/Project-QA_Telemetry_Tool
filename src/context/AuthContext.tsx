@@ -2,22 +2,34 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
-import { MOCK_AUTH_DELAY_MS, MOCK_USER } from '../config/constants';
+import {
+  GoogleSignin,
+  isErrorWithCode,
+  isSuccessResponse,
+  statusCodes,
+} from '@react-native-google-signin/google-signin';
+import {
+  GOOGLE_AUTH_CONFIG,
+  isGoogleAuthConfigured,
+} from '../config/googleAuth';
 import { STRINGS } from '../config/strings';
 import type { AuthUser } from '../types/auth';
 
 interface AuthContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
+  isCheckingSession: boolean;
   isSigningIn: boolean;
   authError: string | null;
-  signInWithMockGoogle: () => Promise<void>;
-  signOut: () => void;
+  signInWithGoogle: () => Promise<void>;
+  signOut: () => Promise<void>;
+  getAccessToken: () => Promise<string>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -26,14 +38,82 @@ interface AuthProviderProps {
   children: ReactNode;
 }
 
+function resolveSignInErrorMessage(error: unknown): string {
+  if (!isErrorWithCode(error)) {
+    return STRINGS.login.signInError;
+  }
+
+  switch (error.code) {
+    case statusCodes.SIGN_IN_CANCELLED:
+      return STRINGS.login.signInCancelled;
+    case statusCodes.IN_PROGRESS:
+      return STRINGS.login.signInInProgress;
+    case statusCodes.PLAY_SERVICES_NOT_AVAILABLE:
+      return STRINGS.login.playServicesUnavailable;
+    default:
+      return STRINGS.login.signInError;
+  }
+}
+
 export function AuthProvider({ children }: AuthProviderProps) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const isSigningInRef = useRef(false);
 
-  const signInWithMockGoogle = useCallback(async () => {
+  useEffect(() => {
+    let isMounted = true;
+
+    async function restoreSession() {
+      if (!isGoogleAuthConfigured()) {
+        if (isMounted) {
+          setIsCheckingSession(false);
+        }
+        return;
+      }
+
+      GoogleSignin.configure({
+        webClientId: GOOGLE_AUTH_CONFIG.WEB_CLIENT_ID,
+        scopes: [...GOOGLE_AUTH_CONFIG.SCOPES],
+      });
+
+      try {
+        const response = await GoogleSignin.signInSilently();
+
+        if (isMounted && response.type === 'success') {
+          const { id, name, email } = response.data.user;
+          setUser({
+            id,
+            displayName: name ?? email,
+            email,
+          });
+        }
+      } catch {
+        if (isMounted) {
+          setUser(null);
+        }
+      } finally {
+        if (isMounted) {
+          setIsCheckingSession(false);
+        }
+      }
+    }
+
+    restoreSession();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
     if (isSigningInRef.current) {
+      return;
+    }
+
+    if (!isGoogleAuthConfigured()) {
+      setAuthError(STRINGS.login.notConfiguredError);
       return;
     }
 
@@ -42,38 +122,77 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setAuthError(null);
 
     try {
-      await new Promise<void>(resolve => {
-        setTimeout(resolve, MOCK_AUTH_DELAY_MS);
+      await GoogleSignin.hasPlayServices({
+        showPlayServicesUpdateDialog: true,
       });
 
-      setUser({
-        id: MOCK_USER.id,
-        displayName: MOCK_USER.displayName,
-        email: MOCK_USER.email,
-      });
-    } catch {
-      setAuthError(STRINGS.login.signInError);
+      const response = await GoogleSignin.signIn();
+
+      if (isSuccessResponse(response)) {
+        const { id, name, email } = response.data.user;
+        setUser({
+          id,
+          displayName: name ?? email,
+          email,
+        });
+      } else {
+        setAuthError(STRINGS.login.signInCancelled);
+      }
+    } catch (error) {
+      setAuthError(resolveSignInErrorMessage(error));
     } finally {
       isSigningInRef.current = false;
       setIsSigningIn(false);
     }
   }, []);
 
-  const signOut = useCallback(() => {
-    setUser(null);
+  const signOut = useCallback(async () => {
     setAuthError(null);
+
+    try {
+      if (isGoogleAuthConfigured()) {
+        await GoogleSignin.signOut();
+      }
+      setUser(null);
+    } catch {
+      setAuthError(STRINGS.login.signOutError);
+    }
+  }, []);
+
+  const getAccessToken = useCallback(async (): Promise<string> => {
+    try {
+      const tokens = await GoogleSignin.getTokens();
+
+      if (!tokens.accessToken) {
+        throw new Error(STRINGS.login.tokenError);
+      }
+
+      return tokens.accessToken;
+    } catch {
+      throw new Error(STRINGS.login.tokenError);
+    }
   }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
       isAuthenticated: user !== null,
+      isCheckingSession,
       isSigningIn,
       authError,
-      signInWithMockGoogle,
+      signInWithGoogle,
       signOut,
+      getAccessToken,
     }),
-    [user, isSigningIn, authError, signInWithMockGoogle, signOut],
+    [
+      user,
+      isCheckingSession,
+      isSigningIn,
+      authError,
+      signInWithGoogle,
+      signOut,
+      getAccessToken,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
