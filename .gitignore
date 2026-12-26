@@ -73,3 +73,19 @@ yarn-error.log
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+
+# Local credentials and release artifacts
+.env
+.env.*
+!.env.example
+*.jks
+*.p12
+*.pem
+*.apk
+*.aab
+key.properties
+keystore.properties
+google-services.json
+client_secret*.json
+service-account*.json
+*.log

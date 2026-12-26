@@ -140,10 +140,10 @@ function SessionsScreen({ navigation }: SessionsScreenProps) {
       const count = entry.sessions.length;
       const wins = entry.sessions.filter(item => item.result === 'WIN').length;
       const winRate = count > 0 ? Math.round((wins / count) * 100) : 0;
-      const avgFps =
-        count > 0
-          ? entry.sessions.reduce((sum, item) => sum + item.avgFps, 0) / count
-          : 0;
+      const measured = entry.sessions.filter(item => item.avgFps > 0);
+      const avgFps = measured.length
+        ? measured.reduce((sum, item) => sum + item.avgFps, 0) / measured.length
+        : 0;
       const totalDrops = entry.sessions.reduce(
         (sum, item) => sum + item.droppedFrames,
         0,
@@ -529,6 +529,7 @@ function SessionsScreen({ navigation }: SessionsScreenProps) {
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
       {selectedProjectName === null ? (
         <>
+          <Text style={styles.pageTitle}>{STRINGS.tabs.sessions}</Text>
           <View style={styles.summaryRow}>
             <View style={styles.summaryTile}>
               <Text style={styles.summaryValue}>
@@ -711,6 +712,14 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
+  },
+  pageTitle: {
+    paddingTop: 20,
+    paddingHorizontal: 20,
+    fontSize: 32,
+    fontWeight: '700',
+    letterSpacing: -1,
+    color: COLORS.white,
   },
   summaryRow: {
     flexDirection: 'row',

@@ -275,7 +275,7 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
               />
               <MetricCard
                 label={STRINGS.sessionDetail.avgFpsLabel}
-                value={session.avgFps.toFixed(1)}
+                value={session.avgFps > 0 ? session.avgFps.toFixed(1) : '—'}
                 unit={STRINGS.dashboard.fpsUnit}
                 progress={session.avgFps / FPS_GAUGE_MAX}
                 tone="success"
@@ -285,7 +285,7 @@ function SessionDetailScreen({ route, navigation }: SessionDetailScreenProps) {
             <View style={styles.metricsRow}>
               <MetricCard
                 label={STRINGS.sessionDetail.dropsLabel}
-                value={`${session.droppedFrames}`}
+                value={session.avgFps > 0 ? String(session.droppedFrames) : '—'}
                 tone={session.droppedFrames > 0 ? 'warning' : 'success'}
               />
               <MetricCard

@@ -1,113 +1,86 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# QA Telemetry Tool
 
-# Getting Started
+Android oyunlarında bölüm denemelerini oyun ekranından ayrılmadan kaydeden bir test uygulaması. Her deneme için sonuç, süre, not, batarya sıcaklığı ve cihazın RAM kullanımı saklanır. Shizuku erişimi varsa uygulama öndeki pencerenin kare sunum zamanlarını da izler.
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
+## İlk test
 
-## Step 1: Start Metro
+1. Google hesabınla giriş yap. **Ayarlar** sekmesinde diğer uygulamaların üzerinde gösterme iznini ver.
+2. FPS ölçmek istiyorsan **Ana sayfa → Oyun FPS ölçümünü kur** adımlarını izle. [Shizuku](https://shizuku.rikka.app/guide/setup/) ayrı kurulur. Android 11 ve üzerinde kablosuz hata ayıklama ile eşleştirilebilir. Telefon yeniden başlatıldığında servisi tekrar başlat.
+3. **Proje seç ve başla** ile bir proje aç. Oyuna geçip yüzen panele dokun. Bölümü −/+ ile, renk eşiklerinde kullanılacak FPS hedefini hedef satırından seç.
+4. **Başlat** ile denemeyi başlat. **LOSE** aynı bölümde kalır, **WIN** bir sonraki bölüme geçer. Bir sonraki denemeyi elle başlat. Duraklatma ve hızlı not sırasında geçen süre kayda katılmaz.
+5. **Projeler** bölümünden kayıtları düzenle veya Google Sheets’e aktar. **Analiz** ekranında proje bazında kazanma oranını, ortalama süreyi, FPS geçmişini ve kayıp sayısı yüksek bölümleri incele.
 
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
+## Ölçümün kapsamı
 
-To start the Metro dev server, run the following command from the root of your React Native project:
+- Ana sayfadaki Hz, uygulama arayüzünün yenileme ritmidir. Oyun sırasında gösterilen FPS, SurfaceFlinger katmanındaki benzersiz sunum zamanlarından hesaplanır. Oyun motorunun dahili sayacıyla farklılık gösterebilir.
+- Katman seçimi öndeki uygulamayı izler. Deneme sırasında uygulama değiştirmek ölçümü etkileyebilir. Bazı cihazlarda veya oyunlarda kare zamanları okunamayabilir.
+- Drop, alışılmış kare aralığına göre belirgin şekilde geciken bir sunum olayıdır. Tek bir uzun gecikme birden fazla kayıp kare olarak sayılmaz.
+- Ölçüm alınamadığında panel sebebini gösterir. Bu denemeler FPS ortalamasına katılmaz. Sıcaklık bataryaya, RAM değeri cihazın tamamına aittir.
+
+## Veriler ve izinler
+
+Oturumlar ve ayarlar cihazda tutulur. Google Sheets aktarımını kullanıcı başlatır. Projeye özel bir Sheets hedefi varsa genel ayarın önüne geçer. Her aktarım projenin tüm denemelerini kullanarak LD, DEV ve ALL DATA tablolarını yeniler.
+
+> **Aktarımdan önce** hedef sekmedeki `A:H`, `J:O` ve `Q:Y` sütunlarının temizleneceğini göz önünde bulundur. Bu alanlardaki elle girilmiş içerikler silinir. İlk deneme için boş bir e-tablo kullan.
+
+Panel, Android ön plan servisiyle çalışır. Shizuku ek sistem yetkisi sağlar. Yalnızca güvendiğin uygulamalara bu yetkiyi ver. FPS dışındaki ölçümler için Shizuku gerekmez.
+
+## Geliştirme ortamı
+
+Android hedefi için React Native CLI 0.89, TypeScript ve Kotlin kullanılır. Yüzen panel ve oyun telemetrisi Android’e özeldir. Depodaki iOS iskeleti bu özellikleri desteklemez.
+
+- Node.js 22.11 veya üzeri, npm ve JDK 17
+- Android SDK Platform 37, Build Tools 37.0.0, NDK 28.2.13676358 ve CMake 3.22.1
+- Minimum Android API 24. Gerçek oyun ölçümleri için fiziksel cihaz önerilir.
+
+### Google yapılandırması
+
+Kendi dağıtımın için Google Cloud projesinde Sheets API’yi etkinleştir. [Android giriş yapılandırmasında](https://react-native-google-signin.github.io/docs/setting-up/android) `com.qatelemetrytool` paket adını ve kullandığın imzalama sertifikasının SHA-1 değerini kaydet. Web OAuth istemci kimliğini `src/config/googleAuth.ts` içindeki `WEB_CLIENT_ID` alanına yaz. İstemci sırrı veya erişim jetonu ekleme.
+
+### Yerel çalıştırma
+
+Proje kökünde bağımlılıkları yükle ve Metro’yu başlat.
 
 ```sh
-# Using npm
+npm ci
 npm start
-
-# OR using Yarn
-yarn start
 ```
 
-## Step 2: Build and run your app
-
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
-
-### Android
+İkinci terminalde bağlı Android cihazına kur.
 
 ```sh
-# Using npm
 npm run android
-
-# OR using Yarn
-yarn android
 ```
 
-### iOS
-
-New apps use Swift Package Manager (SPM) for iOS dependencies. `init` sets this up for you, so you do not need CocoaPods or `pod install`.
+### Kontroller
 
 ```sh
-# Using npm
-npm run ios
-
-# OR using Yarn
-yarn ios
+npx tsc --noEmit
+npm run lint -- --max-warnings 0
+npm test -- --runInBand
 ```
 
-When you add or remove a native library, the next iOS build picks up the change. To refresh the Swift Package Manager setup by hand, run:
+Jest testleri giriş ekranını, deneme özetlerini ve Sheets için oluşturulan hücreleri kontrol eder. Gerçek Google yetkilendirmesi, katman seçimi ve panel davranışı fiziksel cihazda doğrulanmalıdır.
 
-```sh
-npx react-native spm update
+### Bağımsız test APK’sı
+
+Windows PowerShell ile proje kökünden çalıştır.
+
+```powershell
+Set-Location android
+.\gradlew.bat :app:assembleRelease
 ```
 
-If `init` printed a warning that the Swift Package Manager setup failed, run this command in the project folder, then try again:
+Çıktı `android/app/build/outputs/apk/release/app-release.apk` konumundadır. Mevcut release yapılandırması Android debug anahtarını kullanır. Mağaza yayını için ayrı üretim imzası ve buna uygun OAuth kaydı gerekir.
 
-```sh
-npx react-native spm add --deintegrate
-```
+## Kod yapısı
 
-#### Using CocoaPods instead
-
-To create a new app with CocoaPods, add `--skip-spm` to the `init` command:
-
-```sh
-npx @react-native-community/cli@latest init MyApp --skip-spm
-```
-
-To switch an existing app from Swift Package Manager to CocoaPods, run:
-
-```sh
-npx react-native spm deinit
-bundle install
-cd ios && bundle exec pod install
-```
-
-With CocoaPods, run `bundle exec pod install` again each time you update your native dependencies. For more information, see the [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
-
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
-
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
-
-## Step 3: Modify your app
-
-Now that you have successfully run the app, let's make changes!
-
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
-
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
-
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
-
-## Congratulations! :tada:
-
-You've successfully run and modified your React Native App. :partying_face:
-
-### Now what?
-
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
-
-# Troubleshooting
-
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
-
-# Learn More
-
-To learn more about React Native, take a look at the following resources:
-
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+| Dizin | Sorumluluk |
+| --- | --- |
+| `src/screens`, `src/components` | Uygulama ekranları, proje seçimi ve grafikler |
+| `src/context`, `src/hooks` | Oturum, hesap, izinler ve canlı veri akışı |
+| `src/services` | Yerel depolama, analiz ve Sheets tabloları |
+| `src/native` | React Native ile Android arasındaki çağrılar ve olaylar |
+| `android/app/src/main/java/com/qatelemetrytool/overlay` | Panel, ön plan servisi, sayaç ve kayıt kuyruğu |
+| `android/app/src/main/java/com/qatelemetrytool/telemetry` | Donanım okumaları, Shizuku ve kare zamanları |
+| `android/app/src/main/aidl` | Shizuku servisinin süreçler arası arayüzü |

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { STRINGS } from '../config/strings';
 import {
@@ -12,6 +13,7 @@ import type { TelemetrySnapshot } from '../types/telemetry';
 
 interface UseTelemetryResult {
   snapshot: TelemetrySnapshot | null;
+  history: TelemetrySnapshot[];
   isAvailable: boolean;
   isActive: boolean;
   error: string | null;
@@ -20,9 +22,18 @@ interface UseTelemetryResult {
 export function useTelemetry(isEnabled = true): UseTelemetryResult {
   const isFocused = useIsFocused();
   const isAvailable = isTelemetryModuleAvailable();
-  const shouldStream = isAvailable && isFocused && isEnabled;
+  const [foreground, setForeground] = useState(AppState.currentState !== 'background');
+  const shouldStream = isAvailable && isFocused && isEnabled && foreground;
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      setForeground(state === 'active');
+    });
+    return () => subscription.remove();
+  }, []);
 
   const [snapshot, setSnapshot] = useState<TelemetrySnapshot | null>(null);
+  const [history, setHistory] = useState<TelemetrySnapshot[]>([]);
   const [error, setError] = useState<string | null>(null);
   const isStreamingRef = useRef(false);
 
@@ -41,6 +52,7 @@ export function useTelemetry(isEnabled = true): UseTelemetryResult {
     }
 
     let isMounted = true;
+    setHistory([]);
     setError(null);
 
     async function loadInitialSnapshot() {
@@ -59,6 +71,7 @@ export function useTelemetry(isEnabled = true): UseTelemetryResult {
     const unsubscribe = subscribeToTelemetry(nextSnapshot => {
       if (isMounted) {
         setSnapshot(nextSnapshot);
+        setHistory(previous => [...previous.slice(-29), nextSnapshot]);
         setError(null);
       }
     });
@@ -79,6 +92,7 @@ export function useTelemetry(isEnabled = true): UseTelemetryResult {
 
   return {
     snapshot,
+    history,
     isAvailable,
     isActive: shouldStream,
     error,

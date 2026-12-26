@@ -5,7 +5,7 @@ export const STORAGE_KEYS = {
 } as const;
 
 export const DEFAULT_MANUAL_TELEMETRY = {
-  AVG_FPS: 58.4,
+  AVG_FPS: 0,
   DROPPED_FRAMES: 0,
   AVG_TEMP_C: 37.6,
   MAX_TEMP_C: 39.2,

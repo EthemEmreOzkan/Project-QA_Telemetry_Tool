@@ -10,13 +10,21 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.qatelemetrytool.telemetry.FpsMetrics
+import com.qatelemetrytool.telemetry.SurfaceReading
 import com.qatelemetrytool.telemetry.HardwareMetrics
 import java.util.Locale
 import kotlin.math.abs
 
 class OverlayIslandView(
   private val context: Context,
+  private var targetFps: Int,
+  private val onTargetChanged: (Int) -> Unit,
+  private val onDragEnd: () -> Unit,
+  private val onPause: () -> Unit,
+  private val onRestart: () -> Unit,
+  private val onCancel: () -> Unit,
+  private val onNote: () -> Unit,
+  private val onLevelSelected: (Int) -> Unit,
   private val onStartLevel: () -> Unit,
   private val onFinishLevel: (String) -> Unit,
   private val onCloseOverlay: () -> Unit,
@@ -24,430 +32,198 @@ class OverlayIslandView(
   private val onDragStart: () -> Pair<Int, Int>,
 ) {
 
-  val rootView: LinearLayout
-
+  private val ink = Color.WHITE
+  private val muted = Color.parseColor("#CBCBD0")
+  private val surface = Color.parseColor("#E6000000")
+  private val raised = Color.parseColor("#C62C2C2E")
+  private val negative = Color.parseColor("#FF827C")
+  private val green = Color.parseColor("#68E39C")
+  private val amber = Color.parseColor("#FFD56C")
   private var isExpanded = false
+  private var level = 1
+  private var paused = false
+  private var shortName = "L1"
+  private val targets = listOf(30, 60, 90, 120)
 
-  private val capsuleRow: LinearLayout
-  private val statusDot: View
-  private val capsuleFpsValue: TextView
-  private val capsuleFpsUnit: TextView
-  private val capsuleTempValue: TextView
-  private val capsuleQuickStartBtn: TextView
-  private val capsuleRecordingGroup: LinearLayout
-  private val capsuleTimerText: TextView
-  private val expandChevronBtn: TextView
-
-  private val expandedPod: LinearLayout
-  private val podGameTitle: TextView
-  private val tileFpsValue: TextView
-  private val tileDropValue: TextView
-  private val tileTempValue: TextView
-  private val tileRamValue: TextView
-  private val podStatusText: TextView
-  private val podStartBtn: TextView
-  private val podRecordingRow: LinearLayout
-  private val podTimerText: TextView
+  val rootView = column()
+  private val capsule = row()
+  private val panel = column()
+  private val quick = row()
+  private val top = label("— FPS", ink, 13f)
+  private val bottom = label("L1    00:00", muted, 13f)
+  private val title = label("", ink, 15f)
+  private val status = label("", muted, 12f)
+  private val performance = label("", ink, 15f)
+  private val hardwareLine = label("", muted, 12f)
+  private val selector = row()
+  private val levelLabel = label("", ink, 16f)
+  private val start = button("Başlat", Color.BLACK, ink) { onStartLevel() }
+  private val target = button("") {
+    targetFps = targets[(targets.indexOf(targetFps) + 1) % targets.size]
+    updateTarget()
+    onTargetChanged(targetFps)
+  }
+  private val actions = column()
+  private val pauseButton = button("Duraklat") { onPause() }
+  private val confirmation = column()
+  private val confirmText = label("", ink, 14f)
+  private var pending: (() -> Unit)? = null
 
   init {
-    rootView = LinearLayout(context).apply {
-      orientation = LinearLayout.VERTICAL
-    }
+    capsule.background = createShape(surface, raised, 27, 1)
+    val readings = column()
+    readings.addView(top, -1, dp(22))
+    readings.addView(bottom, -1, dp(22))
+    capsule.setPadding(dp(8), dp(5), dp(6), dp(5))
+    capsule.addView(readings, dp(144), -2)
+    attachDragGesture(readings)
+    quick.addView(button("WIN", green) { onFinishLevel("WIN") }, dp(48), dp(44))
+    quick.addView(button("LOSE", negative) { onFinishLevel("LOSE") }, dp(50), dp(44))
+    capsule.addView(quick)
+    rootView.addView(capsule)
 
-    // 1. Compact Dynamic Island Capsule (default view)
-    capsuleRow = LinearLayout(context).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-      background = createShape(COLOR_BG_ISLAND, COLOR_BORDER_IDLE, 999, 1)
-      setPadding(dp(11), dp(6), dp(8), dp(6))
-    }
+    panel.background = createShape(surface, raised, 23, 1)
+    panel.setPadding(dp(10), dp(6), dp(10), dp(10))
+    val header = row()
+    title.ellipsize = android.text.TextUtils.TruncateAt.END
+    title.gravity = Gravity.CENTER_VERTICAL
+    attachDragGesture(title)
+    header.addView(title, weighted())
+    header.addView(button("−") { setExpanded(false) }, dp(44), dp(44))
+    header.addView(button("×", negative) {
+      if (actions.visibility == View.VISIBLE || pending != null) confirm("Kaydı silip paneli kapat?", onCloseOverlay)
+      else onCloseOverlay()
+    }, dp(44), dp(44))
+    panel.addView(header)
+    panel.addView(performance, -1, dp(28))
+    panel.addView(hardwareLine, -1, dp(22))
+    panel.addView(status, -1, dp(23))
 
-    statusDot = View(context).apply {
-      background = createShape(COLOR_EMERALD, COLOR_EMERALD, 999, 0)
-    }
-    capsuleRow.addView(statusDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply {
-      marginEnd = dp(7)
-    })
+    selector.addView(button("−") { onLevelSelected((level - 1).coerceAtLeast(1)) }, weighted())
+    selector.addView(levelLabel, weighted(2.5f))
+    selector.addView(button("+") { if (level < Int.MAX_VALUE) onLevelSelected(level + 1) }, weighted())
+    panel.addView(selector)
+    updateTarget()
+    panel.addView(target, -1, dp(44))
+    panel.addView(start, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(6) })
 
-    capsuleFpsValue = TextView(context).apply {
-      text = "--"
-      setTextColor(COLOR_TEXT_PRIMARY)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-      setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-    }
-    capsuleRow.addView(capsuleFpsValue)
+    val first = row()
+    first.addView(pauseButton, weighted())
+    first.addView(button("Hızlı not") { onNote() }, weighted())
+    actions.addView(first)
+    val second = row()
+    second.addView(button("Yeniden başlat") { confirm("Bu deneme sıfırlansın mı?", onRestart) }, weighted(1.5f))
+    second.addView(button("İptal") { confirm("Deneme silinsin mi?", onCancel) }, weighted())
+    actions.addView(second)
+    val results = row()
+    results.addView(button("LOSE", negative) { onFinishLevel("LOSE") }, weighted())
+    results.addView(button("WIN", green) { onFinishLevel("WIN") }, weighted())
+    actions.addView(results)
+    panel.addView(actions)
 
-    capsuleFpsUnit = TextView(context).apply {
-      text = "FPS"
-      setTextColor(COLOR_TEXT_MUTED)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-      setTypeface(typeface, Typeface.BOLD)
-      setPadding(dp(3), dp(2), 0, 0)
-    }
-    capsuleRow.addView(capsuleFpsUnit)
-
-    capsuleRow.addView(createVerticalDivider())
-
-    capsuleTempValue = TextView(context).apply {
-      text = "--°"
-      setTextColor(COLOR_TEXT_SECONDARY)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-      setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-    }
-    capsuleRow.addView(capsuleTempValue)
-
-    capsuleRow.addView(createVerticalDivider())
-
-    capsuleQuickStartBtn = createPillButton("● L1", COLOR_PRIMARY_BG, COLOR_CYAN, 11f).apply {
-      setPadding(dp(10), dp(4), dp(10), dp(4))
-      setOnClickListener { onStartLevel() }
-    }
-    capsuleRow.addView(capsuleQuickStartBtn)
-
-    capsuleRecordingGroup = LinearLayout(context).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-      visibility = View.GONE
-    }
-
-    capsuleTimerText = TextView(context).apply {
-      text = "00:00"
-      setTextColor(COLOR_AMBER)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-      setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-      setPadding(0, 0, dp(6), 0)
-    }
-    capsuleRecordingGroup.addView(capsuleTimerText)
-
-    val quickWinBtn = createPillButton("W", COLOR_WIN_BG, COLOR_EMERALD, 11f).apply {
-      setPadding(dp(9), dp(4), dp(9), dp(4))
-      setOnClickListener { onFinishLevel(OverlaySessionRecorder.RESULT_WIN) }
-    }
-    capsuleRecordingGroup.addView(
-      quickWinBtn,
-      LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-      ).apply { marginEnd = dp(4) },
-    )
-
-    val quickLoseBtn = createPillButton("L", COLOR_LOSE_BG, COLOR_CRIMSON, 11f).apply {
-      setPadding(dp(9), dp(4), dp(9), dp(4))
-      setOnClickListener { onFinishLevel(OverlaySessionRecorder.RESULT_LOSE) }
-    }
-    capsuleRecordingGroup.addView(quickLoseBtn)
-
-    capsuleRow.addView(capsuleRecordingGroup)
-
-    expandChevronBtn = createCircleIconButton("▾", COLOR_SURFACE_ELEVATED, COLOR_TEXT_SECONDARY).apply {
-      setOnClickListener { setExpanded(true) }
-    }
-    capsuleRow.addView(
-      expandChevronBtn,
-      LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(6) },
-    )
-
-    attachDragGesture(capsuleRow)
-
-    // 2. Expanded Studio Telemetry Pod
-    expandedPod = LinearLayout(context).apply {
-      orientation = LinearLayout.VERTICAL
-      visibility = View.GONE
-      background = createShape(COLOR_BG_ISLAND, COLOR_BORDER_IDLE, 20, 1)
-      setPadding(dp(12), dp(10), dp(12), dp(12))
-    }
-
-    val podHeader = LinearLayout(context).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-    }
-
-    val liveDot = View(context).apply {
-      background = createShape(COLOR_CYAN, COLOR_CYAN, 999, 0)
-    }
-    podHeader.addView(liveDot, LinearLayout.LayoutParams(dp(7), dp(7)).apply {
-      marginEnd = dp(6)
-    })
-
-    podGameTitle = TextView(context).apply {
-      text = "QA Game"
-      setTextColor(COLOR_TEXT_PRIMARY)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-      setTypeface(typeface, Typeface.BOLD)
-      maxLines = 1
-    }
-    podHeader.addView(
-      podGameTitle,
-      LinearLayout.LayoutParams(dp(156), LinearLayout.LayoutParams.WRAP_CONTENT),
-    )
-
-    val collapseBtn = createCircleIconButton("▴", COLOR_SURFACE_ELEVATED, COLOR_CYAN).apply {
-      setOnClickListener { setExpanded(false) }
-    }
-    podHeader.addView(
-      collapseBtn,
-      LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(6) },
-    )
-
-    val closeBtn = createCircleIconButton("✕", COLOR_LOSE_BG, COLOR_CRIMSON).apply {
-      setOnClickListener { onCloseOverlay() }
-    }
-    podHeader.addView(
-      closeBtn,
-      LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(5) },
-    )
-
-    attachDragGesture(podHeader)
-    expandedPod.addView(podHeader)
-
-    // 2x2 Micro Instrument Grid
-    val gridTopRow = LinearLayout(context).apply {
-      orientation = LinearLayout.HORIZONTAL
-      setPadding(0, dp(9), 0, dp(6))
-    }
-    val fpsTile = createMetricTile("FPS")
-    tileFpsValue = fpsTile.second
-    val dropTile = createMetricTile("DROP")
-    tileDropValue = dropTile.second
-
-    gridTopRow.addView(
-      fpsTile.first,
-      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-        marginEnd = dp(6)
-      },
-    )
-    gridTopRow.addView(
-      dropTile.first,
-      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-    )
-    expandedPod.addView(gridTopRow)
-
-    val gridBottomRow = LinearLayout(context).apply {
-      orientation = LinearLayout.HORIZONTAL
-      setPadding(0, 0, 0, dp(8))
-    }
-    val tempTile = createMetricTile("TEMP")
-    tileTempValue = tempTile.second
-    val ramTile = createMetricTile("RAM")
-    tileRamValue = ramTile.second
-
-    gridBottomRow.addView(
-      tempTile.first,
-      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-        marginEnd = dp(6)
-      },
-    )
-    gridBottomRow.addView(
-      ramTile.first,
-      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-    )
-    expandedPod.addView(gridBottomRow)
-
-    podStatusText = TextView(context).apply {
-      text = "Level 1 hazır"
-      setTextColor(COLOR_TEXT_SECONDARY)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-      setPadding(dp(2), 0, dp(2), dp(8))
-    }
-    expandedPod.addView(podStatusText)
-
-    podStartBtn = createSolidButton("●  LEVEL 1 BAŞLAT", COLOR_SOLID_PRIMARY).apply {
-      setOnClickListener { onStartLevel() }
-    }
-    expandedPod.addView(podStartBtn)
-
-    podRecordingRow = LinearLayout(context).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-      visibility = View.GONE
-    }
-
-    podTimerText = TextView(context).apply {
-      text = "00:00"
-      setTextColor(COLOR_AMBER)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-      setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-      background = createShape(COLOR_SURFACE_ELEVATED, COLOR_AMBER_BORDER, 10, 1)
-      setPadding(dp(10), dp(7), dp(10), dp(7))
-    }
-    podRecordingRow.addView(
-      podTimerText,
-      LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-      ).apply { marginEnd = dp(6) },
-    )
-
-    val podWinBtn = createSolidButton("WIN", COLOR_SOLID_WIN).apply {
-      setOnClickListener { onFinishLevel(OverlaySessionRecorder.RESULT_WIN) }
-    }
-    podRecordingRow.addView(
-      podWinBtn,
-      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-        marginEnd = dp(6)
-      },
-    )
-
-    val podLoseBtn = createSolidButton("LOSE", COLOR_SOLID_LOSE).apply {
-      setOnClickListener { onFinishLevel(OverlaySessionRecorder.RESULT_LOSE) }
-    }
-    podRecordingRow.addView(
-      podLoseBtn,
-      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-    )
-
-    expandedPod.addView(podRecordingRow)
-
-    rootView.addView(capsuleRow)
-    rootView.addView(expandedPod)
+    confirmation.addView(confirmText, -1, dp(42))
+    val choices = row()
+    choices.addView(button("Vazgeç") { dismissConfirmation() }, weighted())
+    choices.addView(button("Onayla", negative) {
+      val action = pending
+      dismissConfirmation()
+      action?.invoke()
+    }, weighted())
+    confirmation.addView(choices)
+    panel.addView(confirmation)
+    rootView.addView(panel, dp(292), -2)
+    setExpanded(false)
   }
 
-  fun setExpanded(expanded: Boolean) {
+  private fun updateTarget() {
+    target.text = "Hedef    $targetFps FPS    ›"
+  }
+
+  private fun confirm(message: String, action: () -> Unit) {
+    pending = action
+    confirmText.text = message
+    confirmation.visibility = View.VISIBLE
+    actions.visibility = View.GONE
+  }
+
+  private fun dismissConfirmation() {
+    if (pending != null) actions.visibility = View.VISIBLE
+    pending = null
+    confirmation.visibility = View.GONE
+  }
+
+  private fun setExpanded(expanded: Boolean) {
+    dismissConfirmation()
     isExpanded = expanded
-    capsuleRow.visibility = if (expanded) View.GONE else View.VISIBLE
-    expandedPod.visibility = if (expanded) View.VISIBLE else View.GONE
+    capsule.visibility = if (expanded) View.GONE else View.VISIBLE
+    panel.visibility = if (expanded) View.VISIBLE else View.GONE
   }
 
   fun updateRecordingState(
-    isRecording: Boolean,
-    gameName: String,
-    currentLevelName: String,
-    levelNumberLabel: String,
+    isRecording: Boolean, paused: Boolean, gameName: String,
+    currentLevelName: String, levelNumberLabel: String,
   ) {
-    podGameTitle.text = gameName
-    capsuleQuickStartBtn.text = "● $levelNumberLabel"
-    podStartBtn.text = "●  ${currentLevelName.uppercase(Locale.US)} BAŞLAT"
-
-    capsuleQuickStartBtn.visibility = if (isRecording) View.GONE else View.VISIBLE
-    capsuleRecordingGroup.visibility = if (isRecording) View.VISIBLE else View.GONE
-
-    podStartBtn.visibility = if (isRecording) View.GONE else View.VISIBLE
-    podRecordingRow.visibility = if (isRecording) View.VISIBLE else View.GONE
-
-    val borderColor = if (isRecording) COLOR_AMBER_BORDER else COLOR_BORDER_IDLE
-    capsuleRow.background = createShape(COLOR_BG_ISLAND, borderColor, 999, 1)
-    expandedPod.background = createShape(COLOR_BG_ISLAND, borderColor, 20, 1)
+    title.text = gameName
+    this.paused = paused
+    shortName = levelNumberLabel
+    level = levelNumberLabel.drop(1).toIntOrNull() ?: 1
+    levelLabel.text = currentLevelName
+    pauseButton.text = if (paused) "Devam et" else "Duraklat"
+    selector.visibility = if (isRecording) View.GONE else View.VISIBLE
+    start.visibility = selector.visibility
+    target.visibility = selector.visibility
+    actions.visibility = if (isRecording) View.VISIBLE else View.GONE
+    quick.visibility = actions.visibility
+    if (isRecording && !paused) setExpanded(false)
   }
 
   fun updateStatusMessage(message: String) {
-    podStatusText.text = message
+    status.text = message
   }
 
   fun updateTelemetry(
-    fps: FpsMetrics,
-    hardware: HardwareMetrics,
-    isGameFpsMode: Boolean,
-    isRecording: Boolean,
-    elapsedFormatted: String,
-    dropsCount: Int,
+    fps: SurfaceReading, hardware: HardwareMetrics, isRecording: Boolean,
+    elapsedFormatted: String, dropsCount: Int,
   ) {
-    val fpsRounded = String.format(Locale.US, "%.0f", fps.fps)
-    val unitLabel = if (isGameFpsMode) "FPS" else "HZ"
-    val fpsColor = when {
-      !isGameFpsMode -> COLOR_CYAN
-      fps.fps >= 42.0 -> COLOR_EMERALD
-      fps.fps >= 26.0 -> COLOR_AMBER
-      else -> COLOR_CRIMSON
+    val value = fps.fps
+    val color = when {
+      value == null -> muted
+      value >= targetFps * 0.95 -> green
+      value >= targetFps * 0.80 -> amber
+      else -> negative
     }
-
-    val dotColor = if (isRecording) COLOR_AMBER else fpsColor
-    statusDot.background = createShape(dotColor, dotColor, 999, 0)
-
-    capsuleFpsValue.text = fpsRounded
-    capsuleFpsValue.setTextColor(fpsColor)
-    capsuleFpsUnit.text = unitLabel
-    capsuleTempValue.text = String.format(Locale.US, "%.0f°", hardware.batteryTempC)
-
-    if (isRecording) {
-      capsuleTimerText.text = elapsedFormatted
-      podTimerText.text = elapsedFormatted
-    }
-
-    tileFpsValue.text = if (isGameFpsMode) "$fpsRounded FPS" else "$fpsRounded Hz"
-    tileFpsValue.setTextColor(fpsColor)
-
-    tileDropValue.text = if (isGameFpsMode) "$dropsCount" else "—"
-    tileDropValue.setTextColor(if (dropsCount > 0) COLOR_AMBER else COLOR_EMERALD)
-
-    tileTempValue.text = String.format(Locale.US, "%.1f°C", hardware.batteryTempC)
-    val ramGb = hardware.usedRamMb / 1024.0
-    tileRamValue.text = String.format(Locale.US, "%.1f GB", ramGb)
+    val fpsText = value?.let { String.format(Locale.US, "%.0f FPS", it) } ?: fps.reason
+    val temp = String.format(Locale.US, "%.1f°C", hardware.batteryTempC)
+    top.text = if (value != null) "$fpsText     $temp" else fpsText
+    top.setTextColor(color)
+    val clock = if (paused) "Ⅱ $elapsedFormatted" else elapsedFormatted
+    bottom.text = "$shortName      $clock"
+    performance.text = "$shortName    $fpsText    $clock"
+    performance.setTextColor(color)
+    val drops = if (value == null || !isRecording) "—" else dropsCount.toString()
+    hardwareLine.text = String.format(Locale.US, "%s    •    %.1f GB    •    %s drop",
+      temp, hardware.usedRamMb / 1024.0, drops)
   }
 
-  private fun createMetricTile(label: String): Pair<LinearLayout, TextView> {
-    val box = LinearLayout(context).apply {
-      orientation = LinearLayout.VERTICAL
-      background = createShape(COLOR_SURFACE_TILE, COLOR_BORDER_SUBTLE, 11, 1)
-      setPadding(dp(10), dp(7), dp(10), dp(7))
-    }
-
-    val title = TextView(context).apply {
-      text = label
-      setTextColor(COLOR_TEXT_MUTED)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-      setTypeface(typeface, Typeface.BOLD)
-    }
-
-    val value = TextView(context).apply {
-      text = "--"
-      setTextColor(COLOR_TEXT_PRIMARY)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-      setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-      setPadding(0, dp(2), 0, 0)
-    }
-
-    box.addView(title)
-    box.addView(value)
-    return Pair(box, value)
+  private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+  private fun row() = LinearLayout(context).apply { gravity = Gravity.CENTER }
+  private fun weighted(weight: Float = 1f) = LinearLayout.LayoutParams(0, dp(44), weight).apply {
+    setMargins(dp(2), dp(1), dp(2), dp(1))
   }
 
-  private fun createVerticalDivider(): View =
-    View(context).apply {
-      setBackgroundColor(COLOR_DIVIDER)
-      layoutParams = LinearLayout.LayoutParams(dp(1), dp(14)).apply {
-        marginStart = dp(8)
-        marginEnd = dp(8)
-      }
-    }
+  private fun label(value: String, tint: Int, size: Float) = TextView(context).apply {
+    text = value
+    gravity = Gravity.CENTER
+    setTextColor(tint)
+    textSize = size
+    setSingleLine()
+    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+  }
 
-  private fun createPillButton(
-    label: String,
-    bgColor: Int,
-    textColor: Int,
-    textSp: Float,
-  ): TextView =
-    TextView(context).apply {
-      text = label
-      setTextColor(textColor)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
-      setTypeface(typeface, Typeface.BOLD)
-      gravity = Gravity.CENTER
-      background = createShape(bgColor, textColor, 999, 1)
-    }
-
-  private fun createCircleIconButton(
-    symbol: String,
-    bgColor: Int,
-    textColor: Int,
-  ): TextView =
-    TextView(context).apply {
-      text = symbol
-      setTextColor(textColor)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-      setTypeface(typeface, Typeface.BOLD)
-      gravity = Gravity.CENTER
-      background = createShape(bgColor, COLOR_BORDER_SUBTLE, 999, 1)
-    }
-
-  private fun createSolidButton(label: String, fillColor: Int): TextView =
-    TextView(context).apply {
-      text = label
-      setTextColor(Color.WHITE)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-      setTypeface(typeface, Typeface.BOLD)
-      gravity = Gravity.CENTER
-      background = createShape(fillColor, fillColor, 10, 0)
-      setPadding(dp(12), dp(8), dp(12), dp(8))
+  private fun button(value: String, tint: Int = ink, fill: Int = raised, action: () -> Unit) =
+    label(value, tint, 13f).apply {
+      background = createShape(fill, fill, 13, 0)
+      setOnClickListener { action() }
     }
 
   private fun attachDragGesture(dragHandle: View) {
@@ -475,6 +251,7 @@ class OverlayIslandView(
           true
         }
         MotionEvent.ACTION_UP -> {
+          if (moved) onDragEnd()
           if (!moved && !isExpanded) {
             setExpanded(true)
           }
@@ -510,29 +287,5 @@ class OverlayIslandView(
   companion object {
     private const val DRAG_SLOP_PX = 8f
 
-    private val COLOR_BG_ISLAND = Color.parseColor("#F2090D14")
-    private val COLOR_SURFACE_TILE = Color.parseColor("#121A26")
-    private val COLOR_SURFACE_ELEVATED = Color.parseColor("#1A2536")
-    private val COLOR_BORDER_IDLE = Color.parseColor("#4D22D3EE")
-    private val COLOR_BORDER_SUBTLE = Color.parseColor("#26384E")
-    private val COLOR_AMBER_BORDER = Color.parseColor("#CCF59E0B")
-    private val COLOR_DIVIDER = Color.parseColor("#24FFFFFF")
-
-    private val COLOR_TEXT_PRIMARY = Color.parseColor("#F8FAFC")
-    private val COLOR_TEXT_SECONDARY = Color.parseColor("#CBD5E1")
-    private val COLOR_TEXT_MUTED = Color.parseColor("#64748B")
-
-    private val COLOR_CYAN = Color.parseColor("#22D3EE")
-    private val COLOR_EMERALD = Color.parseColor("#10B981")
-    private val COLOR_AMBER = Color.parseColor("#F59E0B")
-    private val COLOR_CRIMSON = Color.parseColor("#F43F5E")
-
-    private val COLOR_PRIMARY_BG = Color.parseColor("#12364A")
-    private val COLOR_WIN_BG = Color.parseColor("#0A3628")
-    private val COLOR_LOSE_BG = Color.parseColor("#3B101C")
-
-    private val COLOR_SOLID_PRIMARY = Color.parseColor("#0284C7")
-    private val COLOR_SOLID_WIN = Color.parseColor("#059669")
-    private val COLOR_SOLID_LOSE = Color.parseColor("#E11D48")
   }
 }

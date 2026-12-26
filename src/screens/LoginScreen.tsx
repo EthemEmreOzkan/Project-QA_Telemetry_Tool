@@ -33,36 +33,10 @@ function LoginScreen() {
             </View>
           </View>
 
-          <View style={styles.hudTag}>
-            <View style={styles.hudDot} />
-            <Text style={styles.hudTagText}>{STRINGS.login.badge}</Text>
-          </View>
-
           <Text style={styles.appName}>{STRINGS.app.name}</Text>
-          <Text style={styles.appSubtitle}>{STRINGS.app.subtitle}</Text>
-
-          <View style={styles.pillRow}>
-            <View style={styles.featurePill}>
-              <Text style={styles.featurePillText}>
-                {STRINGS.login.pillFps}
-              </Text>
-            </View>
-            <View style={styles.featurePill}>
-              <Text style={styles.featurePillText}>
-                {STRINGS.login.pillThermal}
-              </Text>
-            </View>
-            <View style={styles.featurePill}>
-              <Text style={styles.featurePillText}>
-                {STRINGS.login.pillSheets}
-              </Text>
-            </View>
-          </View>
         </View>
 
         <View style={styles.card}>
-          <View style={styles.cardTopAccent} />
-
           <View style={styles.cardContent}>
             <Text style={styles.headline}>{STRINGS.login.headline}</Text>
             <Text style={styles.description}>{STRINGS.login.description}</Text>
@@ -125,9 +99,9 @@ const styles = StyleSheet.create({
   emblemOuterRing: {
     width: 84,
     height: 84,
-    borderRadius: BORDER_RADII.full,
-    borderWidth: 2,
-    borderColor: COLORS.accent,
+    borderRadius: BORDER_RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     backgroundColor: COLORS.accentMuted,
     alignItems: 'center',
     justifyContent: 'center',
@@ -136,7 +110,7 @@ const styles = StyleSheet.create({
   emblemInnerCore: {
     width: 62,
     height: 62,
-    borderRadius: BORDER_RADII.full,
+    borderRadius: BORDER_RADII.lg,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.primary,
@@ -149,29 +123,6 @@ const styles = StyleSheet.create({
     color: COLORS.accent,
     letterSpacing: 1.5,
   },
-  hudTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADII.full,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderAccent,
-  },
-  hudDot: {
-    width: 7,
-    height: 7,
-    borderRadius: BORDER_RADII.full,
-    backgroundColor: COLORS.success,
-  },
-  hudTagText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.accent,
-    letterSpacing: 1.2,
-  },
   appName: {
     fontSize: FONT_SIZES.xxl,
     fontWeight: '900',
@@ -179,42 +130,12 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     letterSpacing: 0.4,
   },
-  appSubtitle: {
-    fontSize: FONT_SIZES.sm,
-    color: COLORS.textSecondary,
-    textAlign: 'center',
-  },
-  pillRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    marginTop: SPACING.xs,
-  },
-  featurePill: {
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 4,
-    borderRadius: BORDER_RADII.sm,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  featurePillText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-    letterSpacing: 0.8,
-  },
   card: {
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.borderAccent,
     borderRadius: BORDER_RADII.lg,
     overflow: 'hidden',
-  },
-  cardTopAccent: {
-    height: 3,
-    backgroundColor: COLORS.accent,
   },
   cardContent: {
     padding: SPACING.xl,

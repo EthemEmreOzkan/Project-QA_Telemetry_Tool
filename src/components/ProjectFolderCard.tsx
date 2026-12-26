@@ -40,12 +40,12 @@ function ProjectFolderCardComponent({
     <Pressable
       onPress={() => onPress(folder.name)}
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-      <View style={styles.leftAccent} />
-
       <View style={styles.body}>
         <View style={styles.headerRow}>
           <View style={styles.folderIconBox}>
-            <Text style={styles.folderIconText}>DIR</Text>
+            <Text style={styles.folderIconText}>
+              {folder.name.slice(0, 2).toLocaleUpperCase('tr-TR')}
+            </Text>
           </View>
 
           <View style={styles.titleBlock}>
@@ -77,7 +77,7 @@ function ProjectFolderCardComponent({
             </View>
             <View style={styles.statChip}>
               <Text style={styles.statAccent}>
-                {folder.avgFps.toFixed(1)} {STRINGS.dashboard.fpsUnit}
+                {folder.avgFps > 0 ? folder.avgFps.toFixed(1) : '—'} {STRINGS.dashboard.fpsUnit}
               </Text>
             </View>
             <View style={styles.statChip}>
@@ -86,7 +86,7 @@ function ProjectFolderCardComponent({
                   styles.statText,
                   folder.totalDrops > 0 && styles.statWarning,
                 ]}>
-                {folder.totalDrops} drop
+                {folder.avgFps > 0 ? folder.totalDrops : '—'} drop
               </Text>
             </View>
           </View>
@@ -130,10 +130,6 @@ const styles = StyleSheet.create({
   cardPressed: {
     backgroundColor: COLORS.surfaceElevated,
     borderColor: COLORS.accent,
-  },
-  leftAccent: {
-    width: 4,
-    backgroundColor: COLORS.accent,
   },
   body: {
     flex: 1,

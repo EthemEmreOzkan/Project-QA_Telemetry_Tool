@@ -4,11 +4,15 @@ import type { CreateSessionInput, SessionResult } from '../types/session';
 export const OVERLAY_STATE_CHANGED_EVENT = 'onOverlayStateChanged';
 export const OVERLAY_SESSIONS_AVAILABLE_EVENT = 'onOverlaySessionsAvailable';
 
+export type FpsAccess = 'missing' | 'offline' | 'permission' | 'ready';
+
 interface NativeOverlayModule {
   hasOverlayPermission: () => Promise<boolean>;
   requestOverlayPermission: () => Promise<boolean>;
   startOverlay: (gameName: string) => Promise<boolean>;
-  requestScreenCaptureAndStartOverlay: (gameName: string) => Promise<boolean>;
+  openShizuku: () => Promise<boolean>;
+  fpsAccess: () => Promise<FpsAccess>;
+  requestFpsAccess: () => Promise<FpsAccess>;
   stopOverlay: () => Promise<boolean>;
   isOverlayRunning: () => Promise<boolean>;
   consumePendingSessions: () => Promise<unknown>;
@@ -99,13 +103,17 @@ export async function startOverlay(gameName: string): Promise<boolean> {
   return overlayNativeModule.startOverlay(gameName);
 }
 
-export async function requestScreenCaptureAndStartOverlay(
-  gameName: string,
-): Promise<boolean> {
+export async function openShizuku(): Promise<boolean> {
+  return overlayNativeModule ? overlayNativeModule.openShizuku() : false;
+}
+
+export async function getFpsAccess(request = false): Promise<FpsAccess> {
   if (!overlayNativeModule) {
-    return false;
+    return 'offline';
   }
-  return overlayNativeModule.requestScreenCaptureAndStartOverlay(gameName);
+  return request
+    ? overlayNativeModule.requestFpsAccess()
+    : overlayNativeModule.fpsAccess();
 }
 
 export async function stopOverlay(): Promise<void> {

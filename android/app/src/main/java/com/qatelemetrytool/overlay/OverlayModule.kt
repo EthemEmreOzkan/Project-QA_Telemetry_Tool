@@ -1,13 +1,12 @@
 package com.qatelemetrytool.overlay
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.media.projection.MediaProjectionManager
+import com.qatelemetrytool.telemetry.SurfaceAccess
+import rikka.shizuku.Shizuku
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -17,15 +16,11 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 
 class OverlayModule(
   reactContext: ReactApplicationContext,
-) : ReactContextBaseJavaModule(reactContext), OverlayEventListener, ActivityEventListener {
+) : ReactContextBaseJavaModule(reactContext), OverlayEventListener {
 
   private val sessionStore = OverlaySessionStore(reactContext.applicationContext)
-  private var pendingCapturePromise: Promise? = null
-  private var pendingGameName: String = ""
-
   init {
     OverlayEventBus.addListener(this)
-    reactContext.addActivityEventListener(this)
   }
 
   override fun getName(): String = MODULE_NAME
@@ -59,43 +54,46 @@ class OverlayModule(
     }
 
     try {
-      startOverlayService(gameName = gameName, useMediaProjection = false)
+      startOverlayService(gameName = gameName)
       promise.resolve(true)
     } catch (error: Exception) {
       promise.reject(ERROR_CODE_START, error.message, error)
     }
   }
 
+  private fun managerIntent(): Intent? =
+    reactApplicationContext.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)
+
   @ReactMethod
-  fun requestScreenCaptureAndStartOverlay(gameName: String, promise: Promise) {
-    if (!Settings.canDrawOverlays(reactApplicationContext)) {
-      promise.resolve(false)
-      return
-    }
-
-    val activity = reactApplicationContext.currentActivity
-    if (activity == null) {
-      promise.reject(ERROR_CODE_CAPTURE, "Aktif ekran bulunamadı.")
-      return
-    }
-
-    val projectionManager =
-      reactApplicationContext.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
-        as? MediaProjectionManager
-    if (projectionManager == null) {
-      promise.reject(ERROR_CODE_CAPTURE, "MediaProjection desteklenmiyor.")
-      return
-    }
-
-    pendingCapturePromise = promise
-    pendingGameName = gameName
-
+  fun openShizuku(promise: Promise) {
     try {
-      val captureIntent = projectionManager.createScreenCaptureIntent()
-      activity.startActivityForResult(captureIntent, REQUEST_CODE_SCREEN_CAPTURE)
-    } catch (error: Exception) {
-      pendingCapturePromise = null
-      promise.reject(ERROR_CODE_CAPTURE, error.message, error)
+      val intent = managerIntent()
+      if (intent == null) {
+        promise.resolve(false)
+        return
+      }
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      reactApplicationContext.startActivity(intent)
+      promise.resolve(true)
+    } catch (_: Exception) {
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun fpsAccess(promise: Promise) {
+    val status = SurfaceAccess.status()
+    val missing = status == "offline" && managerIntent() == null
+    promise.resolve(if (missing) "missing" else status)
+  }
+
+  @ReactMethod
+  fun requestFpsAccess(promise: Promise) {
+    try {
+      if (SurfaceAccess.status() == "permission") Shizuku.requestPermission(4102)
+      promise.resolve(SurfaceAccess.status())
+    } catch (_: Exception) {
+      promise.resolve("offline")
     }
   }
 
@@ -153,37 +151,6 @@ class OverlayModule(
     // Required by React Native NativeEventEmitter.
   }
 
-  override fun onActivityResult(
-    activity: Activity,
-    requestCode: Int,
-    resultCode: Int,
-    data: Intent?,
-  ) {
-    if (requestCode != REQUEST_CODE_SCREEN_CAPTURE) {
-      return
-    }
-
-    val promise = pendingCapturePromise ?: return
-    pendingCapturePromise = null
-
-    if (resultCode == Activity.RESULT_OK && data != null) {
-      try {
-        MediaProjectionGrantHolder.set(resultCode, data)
-        startOverlayService(gameName = pendingGameName, useMediaProjection = true)
-        promise.resolve(true)
-      } catch (error: Exception) {
-        MediaProjectionGrantHolder.clear()
-        promise.reject(ERROR_CODE_START, error.message, error)
-      }
-    } else {
-      promise.resolve(false)
-    }
-  }
-
-  override fun onNewIntent(intent: Intent) {
-    // Not used by screen capture result flow.
-  }
-
   override fun onOverlayStateChanged(isRunning: Boolean) {
     if (!reactApplicationContext.hasActiveReactInstance()) {
       return
@@ -214,15 +181,12 @@ class OverlayModule(
 
   override fun invalidate() {
     OverlayEventBus.removeListener(this)
-    reactApplicationContext.removeActivityEventListener(this)
-    pendingCapturePromise = null
     super.invalidate()
   }
 
-  private fun startOverlayService(gameName: String, useMediaProjection: Boolean) {
+  private fun startOverlayService(gameName: String) {
     val serviceIntent = Intent(reactApplicationContext, OverlayService::class.java).apply {
       putExtra(OverlayService.EXTRA_GAME_NAME, gameName)
-      putExtra(OverlayService.EXTRA_USE_MEDIA_PROJECTION, useMediaProjection)
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -233,13 +197,12 @@ class OverlayModule(
   }
 
   companion object {
+    private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     const val MODULE_NAME = "OverlayModule"
     const val EVENT_OVERLAY_STATE_CHANGED = "onOverlayStateChanged"
     const val EVENT_OVERLAY_SESSIONS_AVAILABLE = "onOverlaySessionsAvailable"
 
-    private const val REQUEST_CODE_SCREEN_CAPTURE = 4102
     private const val ERROR_CODE_PERMISSION = "OVERLAY_PERMISSION_ERROR"
-    private const val ERROR_CODE_CAPTURE = "OVERLAY_CAPTURE_ERROR"
     private const val ERROR_CODE_START = "OVERLAY_START_ERROR"
     private const val ERROR_CODE_STOP = "OVERLAY_STOP_ERROR"
     private const val ERROR_CODE_SESSIONS = "OVERLAY_SESSIONS_ERROR"

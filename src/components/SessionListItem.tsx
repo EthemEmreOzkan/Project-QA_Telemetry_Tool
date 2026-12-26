@@ -93,7 +93,7 @@ function SessionListItemComponent({
 
           <View style={styles.metricChip}>
             <Text style={styles.metricChipFps}>
-              {session.avgFps.toFixed(1)} {STRINGS.dashboard.fpsUnit}
+              {session.avgFps > 0 ? session.avgFps.toFixed(1) : '—'} {STRINGS.dashboard.fpsUnit}
             </Text>
           </View>
 
@@ -103,7 +103,7 @@ function SessionListItemComponent({
                 styles.metricChipValue,
                 session.droppedFrames > 0 && styles.metricChipWarning,
               ]}>
-              {session.droppedFrames} drop
+              {session.avgFps > 0 ? session.droppedFrames : '—'} drop
             </Text>
           </View>
 

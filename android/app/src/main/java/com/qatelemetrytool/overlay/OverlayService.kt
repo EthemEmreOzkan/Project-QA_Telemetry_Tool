@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -20,10 +19,8 @@ import android.view.Gravity
 import android.view.WindowManager
 import com.qatelemetrytool.MainActivity
 import com.qatelemetrytool.R
-import com.qatelemetrytool.telemetry.FpsMonitor
-import com.qatelemetrytool.telemetry.FpsSource
 import com.qatelemetrytool.telemetry.HardwareMetricsReader
-import com.qatelemetrytool.telemetry.VirtualDisplayFpsMonitor
+import com.qatelemetrytool.telemetry.SurfaceMonitor
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -33,9 +30,12 @@ class OverlayService : Service() {
   private lateinit var windowManager: WindowManager
   private lateinit var hardwareMetricsReader: HardwareMetricsReader
   private lateinit var sessionStore: OverlaySessionStore
-  private var fpsSource: FpsSource = FpsMonitor()
-  private var isUsingGameFpsMode = false
+  private val fpsSource by lazy { SurfaceMonitor(this) }
+  private val progress by lazy { getSharedPreferences("level_progress", MODE_PRIVATE) }
 
+  private val panelSettings by lazy { getSharedPreferences("panel", MODE_PRIVATE) }
+  private var resumeAfterNote = false
+  private var note = ""
   private val sessionRecorder = OverlaySessionRecorder()
   private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -43,6 +43,8 @@ class OverlayService : Service() {
   private var windowParams: WindowManager.LayoutParams? = null
   private var currentGameName: String = DEFAULT_GAME_NAME
 
+  private var lastHardwareTime = 0L
+  private var cachedHardware: com.qatelemetrytool.telemetry.HardwareMetrics? = null
   private val clearFeedbackRunnable = Runnable {
     refreshStatusText()
   }
@@ -53,23 +55,24 @@ class OverlayService : Service() {
         return
       }
 
-      val fpsMetrics = fpsSource.getLatestMetrics()
-      val hardware = hardwareMetricsReader.readAll()
-
-      if (sessionRecorder.isActive()) {
-        sessionRecorder.recordHardwareSample(hardware)
-      }
+      val fpsMetrics = fpsSource.latest
+      val now = android.os.SystemClock.elapsedRealtime()
+      val hardware = cachedHardware?.takeIf { now - lastHardwareTime < 1000L }
+        ?: hardwareMetricsReader.readAll().also {
+          lastHardwareTime = now
+          cachedHardware = it
+          sessionRecorder.recordHardwareSample(it)
+        }
 
       val drops = if (sessionRecorder.isActive()) {
         sessionRecorder.getDropsSoFar(fpsMetrics)
       } else {
-        fpsMetrics.totalDrops.toInt()
+        fpsMetrics.drops.toInt()
       }
 
       islandView?.updateTelemetry(
         fps = fpsMetrics,
         hardware = hardware,
-        isGameFpsMode = isUsingGameFpsMode,
         isRecording = sessionRecorder.isActive(),
         elapsedFormatted = formatElapsed(sessionRecorder.getElapsedSeconds()),
         dropsCount = drops,
@@ -87,12 +90,6 @@ class OverlayService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    val wantsMediaProjection =
-      intent?.getBooleanExtra(EXTRA_USE_MEDIA_PROJECTION, false) == true
-    val grant = if (wantsMediaProjection) MediaProjectionGrantHolder.consume() else null
-
-    startForegroundNotification(includeMediaProjection = grant != null)
-
     if (!Settings.canDrawOverlays(this)) {
       stopSelf()
       return START_NOT_STICKY
@@ -103,11 +100,12 @@ class OverlayService : Service() {
       currentGameName = providedGameName
     }
 
+    startForegroundNotification()
     if (islandView == null) {
+      sessionRecorder.selectLevel(progress.getInt(currentGameName, 1))
       attachIslandView()
+      fpsSource.start()
     }
-
-    configureFpsSource(grant)
 
     if (!isRunning) {
       isRunning = true
@@ -126,9 +124,8 @@ class OverlayService : Service() {
     isRunning = false
     mainHandler.removeCallbacks(telemetryTickRunnable)
     mainHandler.removeCallbacks(clearFeedbackRunnable)
+    noteDialog?.dismiss()
     fpsSource.stop()
-    MediaProjectionGrantHolder.clear()
-    sessionRecorder.reset()
     detachIslandView()
     OverlayEventBus.notifyStateChanged(false)
 
@@ -139,68 +136,6 @@ class OverlayService : Service() {
       stopForeground(true)
     }
     super.onDestroy()
-  }
-
-  private fun configureFpsSource(grant: MediaProjectionGrant?) {
-    val previousMetrics = fpsSource.getLatestMetrics()
-    fpsSource.stop()
-
-    val projectionSource = createProjectionSource(grant)
-    if (projectionSource != null) {
-      fpsSource = projectionSource
-      isUsingGameFpsMode = true
-    } else {
-      fpsSource = FpsMonitor()
-      isUsingGameFpsMode = false
-    }
-    fpsSource.start()
-
-    sessionRecorder.onFpsSourceChanged(
-      previous = previousMetrics,
-      next = fpsSource.getLatestMetrics(),
-      nextIsGameFps = isUsingGameFpsMode,
-    )
-  }
-
-  private fun createProjectionSource(grant: MediaProjectionGrant?): FpsSource? {
-    if (grant == null) {
-      return null
-    }
-
-    val projectionManager =
-      getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-        ?: return null
-    val mediaProjection =
-      projectionManager.getMediaProjection(grant.resultCode, grant.data) ?: return null
-
-    return VirtualDisplayFpsMonitor(
-      mediaProjection = mediaProjection,
-      onProjectionStopped = {
-        mainHandler.post {
-          if (isRunning) {
-            switchToChoreographerFallback()
-          }
-        }
-      },
-    )
-  }
-
-  private fun switchToChoreographerFallback() {
-    if (!isUsingGameFpsMode) {
-      return
-    }
-
-    val previousMetrics = fpsSource.getLatestMetrics()
-    isUsingGameFpsMode = false
-    fpsSource = FpsMonitor()
-    fpsSource.start()
-
-    sessionRecorder.onFpsSourceChanged(
-      previous = previousMetrics,
-      next = fpsSource.getLatestMetrics(),
-      nextIsGameFps = false,
-    )
-    refreshStatusText()
   }
 
   private fun attachIslandView() {
@@ -220,12 +155,38 @@ class OverlayService : Service() {
       PixelFormat.TRANSLUCENT,
     ).apply {
       gravity = Gravity.TOP or Gravity.START
-      x = max(dp(12), (screenWidth - dp(230)) / 2)
-      y = dp(44)
+      x = panelSettings.getInt("x", max(dp(12), (screenWidth - dp(220)) / 2))
+      y = panelSettings.getInt("y", dp(44))
     }
 
     val createdIsland = OverlayIslandView(
       context = this,
+      onLevelSelected = { number ->
+        sessionRecorder.selectLevel(number)
+        saveProgress()
+        syncIslandRecordingUi()
+        refreshStatusText()
+      },
+      targetFps = panelSettings.getInt("fps.$currentGameName", 60),
+      onTargetChanged = { panelSettings.edit().putInt("fps.$currentGameName", it).apply() },
+      onDragEnd = { panelSettings.edit().putInt("x", params.x).putInt("y", params.y).apply() },
+      onPause = {
+        if (sessionRecorder.isPaused()) sessionRecorder.resume(fpsSource.latest)
+        else sessionRecorder.pause(fpsSource.latest)
+        syncIslandRecordingUi()
+        refreshStatusText()
+      },
+      onRestart = {
+        sessionRecorder.cancel()
+        handleStartLevelPress()
+      },
+      onCancel = {
+        sessionRecorder.cancel()
+        note = ""
+        syncIslandRecordingUi()
+        refreshStatusText()
+      },
+      onNote = { showNoteEditor() },
       onStartLevel = { handleStartLevelPress() },
       onFinishLevel = { result -> handleFinishLevelPress(result) },
       onCloseOverlay = { stopSelf() },
@@ -235,6 +196,11 @@ class OverlayService : Service() {
 
     windowParams = params
     islandView = createdIsland
+    createdIsland.rootView.addOnLayoutChangeListener { _, l, top, r, b, oldL, oldTop, oldR, oldB ->
+      if (r - l != oldR - oldL || b - top != oldB - oldTop) {
+        createdIsland.rootView.post { updateIslandPosition(params.x, params.y) }
+      }
+    }
     windowManager.addView(createdIsland.rootView, params)
   }
 
@@ -261,12 +227,47 @@ class OverlayService : Service() {
     windowParams = null
   }
 
+  private fun showNoteEditor() {
+    if (!sessionRecorder.isActive()) return
+    resumeAfterNote = !sessionRecorder.isPaused()
+    sessionRecorder.pause(fpsSource.latest)
+    val input = android.widget.EditText(this).apply {
+      setText(note)
+      setSelection(note.length)
+      hint = "Kısa not"
+      setTextColor(android.graphics.Color.WHITE)
+      setHintTextColor(android.graphics.Color.LTGRAY)
+      maxLines = 4
+      filters = arrayOf(android.text.InputFilter.LengthFilter(500))
+    }
+    val dialog = android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+      .setTitle("Deneme notu")
+      .setView(input)
+      .setPositiveButton("Kaydet") { _, _ -> note = input.text.toString().trim() }
+      .setNegativeButton("Vazgeç", null)
+      .create()
+    dialog.window?.setType(windowParams?.type ?: return)
+    dialog.setOnDismissListener {
+      noteDialog = null
+      if (resumeAfterNote && isRunning) sessionRecorder.resume(fpsSource.latest)
+      syncIslandRecordingUi()
+      refreshStatusText()
+    }
+    noteDialog = dialog
+    dialog.show()
+    input.requestFocus()
+    dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+  }
+
+  private var noteDialog: android.app.AlertDialog? = null
+
   private fun handleStartLevelPress() {
+    note = ""
     mainHandler.removeCallbacks(clearFeedbackRunnable)
+    lastHardwareTime = 0L
     sessionRecorder.startLevel(
       configuredGameName = currentGameName,
-      fps = fpsSource.getLatestMetrics(),
-      isGameFps = isUsingGameFpsMode,
+      fps = fpsSource.latest,
     )
     syncIslandRecordingUi()
     refreshStatusText()
@@ -275,10 +276,12 @@ class OverlayService : Service() {
   private fun handleFinishLevelPress(result: String) {
     val recorded = sessionRecorder.finishLevel(
       result = result,
-      finalFps = fpsSource.getLatestMetrics(),
+      finalFps = fpsSource.latest,
+      note = note,
       fallbackHardware = hardwareMetricsReader.readAll(),
     ) ?: return
 
+    saveProgress()
     val pendingCount = sessionStore.enqueue(recorded)
     OverlayEventBus.notifySessionsAvailable(pendingCount)
 
@@ -287,7 +290,7 @@ class OverlayService : Service() {
     val fpsSummary = if (recorded.avgFps > 0.0) {
       "${recorded.avgFps} FPS • ${recorded.droppedFrames} drop"
     } else {
-      "FPS kapalı"
+      "FPS ölçülmedi"
     }
     islandView?.updateStatusMessage(
       "✓ ${recorded.levelName} (${recorded.result}) • $fpsSummary",
@@ -301,6 +304,7 @@ class OverlayService : Service() {
     val shortLevel = levelName.replace("Level ", "L")
     islandView?.updateRecordingState(
       isRecording = sessionRecorder.isActive(),
+      paused = sessionRecorder.isPaused(),
       gameName = currentGameName,
       currentLevelName = levelName,
       levelNumberLabel = shortLevel,
@@ -308,16 +312,18 @@ class OverlayService : Service() {
   }
 
   private fun refreshStatusText() {
-    val modeLabel = if (isUsingGameFpsMode) "Gerçek Oyun FPS" else "Hafif Mod"
-    val status = if (sessionRecorder.isActive()) {
-      "${sessionRecorder.getCurrentLevelName()} kayıtta • $modeLabel"
-    } else {
-      "${sessionRecorder.getCurrentLevelName()} hazır • $modeLabel"
-    }
-    islandView?.updateStatusMessage(status)
+    islandView?.updateStatusMessage(when {
+      sessionRecorder.isPaused() -> "Duraklatıldı"
+      sessionRecorder.isActive() -> if (note.isBlank()) "Kaydediliyor" else "Not eklendi"
+      else -> "Hazır"
+    })
   }
 
-  private fun startForegroundNotification(includeMediaProjection: Boolean) {
+  private fun saveProgress() {
+    progress.edit().putInt(currentGameName, sessionRecorder.currentLevel()).apply()
+  }
+
+  private fun startForegroundNotification() {
     createNotificationChannelIfNeeded()
 
     val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -346,19 +352,7 @@ class OverlayService : Service() {
       .build()
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      val serviceType = if (includeMediaProjection) {
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-      } else {
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-      }
-      startForeground(NOTIFICATION_ID, notification, serviceType)
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && includeMediaProjection) {
-      startForeground(
-        NOTIFICATION_ID,
-        notification,
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
-      )
+      startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     } else {
       startForeground(NOTIFICATION_ID, notification)
     }
@@ -395,11 +389,10 @@ class OverlayService : Service() {
 
   companion object {
     const val EXTRA_GAME_NAME = "extra_game_name"
-    const val EXTRA_USE_MEDIA_PROJECTION = "extra_use_media_projection"
     private const val DEFAULT_GAME_NAME = "QA Game"
     private const val NOTIFICATION_CHANNEL_ID = "qa_telemetry_overlay_channel"
     private const val NOTIFICATION_ID = 4101
-    private const val TICK_INTERVAL_MS = 750L
+    private const val TICK_INTERVAL_MS = 350L
     private const val FEEDBACK_DURATION_MS = 3000L
 
     @Volatile

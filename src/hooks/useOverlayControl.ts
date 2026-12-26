@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import { Alert, AppState, PermissionsAndroid, Platform } from 'react-native';
 import { STRINGS } from '../config/strings';
 import {
@@ -6,7 +7,8 @@ import {
   isOverlayModuleAvailable,
   isOverlayRunning,
   requestOverlayPermission,
-  requestScreenCaptureAndStartOverlay,
+  getFpsAccess,
+  type FpsAccess,
   startOverlay,
   stopOverlay,
   subscribeToOverlayState,
@@ -17,9 +19,9 @@ interface UseOverlayControlResult {
   hasPermission: boolean;
   isRunning: boolean;
   isToggling: boolean;
-  isGameFpsModeEnabled: boolean;
+  fpsAccess: FpsAccess;
   overlayError: string | null;
-  setIsGameFpsModeEnabled: (enabled: boolean) => void;
+  requestAccess: () => Promise<void>;
   openPermissionSettings: () => Promise<void>;
   toggleOverlay: (nextActive: boolean, gameName: string) => Promise<void>;
 }
@@ -49,12 +51,21 @@ async function requestNotificationPermissionIfNeeded(): Promise<void> {
 }
 
 export function useOverlayControl(): UseOverlayControlResult {
+  const focused = useIsFocused();
   const isAvailable = isOverlayModuleAvailable();
   const [hasPermission, setHasPermission] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [isToggling, setIsToggling] = useState(false);
-  const [isGameFpsModeEnabled, setIsGameFpsModeEnabled] = useState(true);
+  const [fpsAccess, setFpsAccess] = useState<FpsAccess>('offline');
   const [overlayError, setOverlayError] = useState<string | null>(null);
+
+  async function requestAccess() {
+    try {
+      setFpsAccess(await getFpsAccess(true));
+    } catch {
+      setFpsAccess('offline');
+    }
+  }
 
   const syncOverlayStatus = useCallback(async () => {
     if (!isAvailable) {
@@ -68,13 +79,23 @@ export function useOverlayControl(): UseOverlayControlResult {
       ]);
       setHasPermission(permitted);
       setIsRunning(running);
+      setFpsAccess(await getFpsAccess());
     } catch {
       setOverlayError(STRINGS.dashboard.overlayStatusReadError);
     }
   }, [isAvailable]);
 
   useEffect(() => {
+    if (!focused) {
+      return;
+    }
     syncOverlayStatus();
+
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active' && isAvailable) {
+        getFpsAccess().then(setFpsAccess).catch(() => setFpsAccess('offline'));
+      }
+    }, 2500);
 
     const unsubscribeOverlayState = subscribeToOverlayState(running => {
       setIsRunning(running);
@@ -90,10 +111,11 @@ export function useOverlayControl(): UseOverlayControlResult {
     );
 
     return () => {
+      clearInterval(interval);
       unsubscribeOverlayState();
       appStateSubscription.remove();
     };
-  }, [syncOverlayStatus]);
+  }, [focused, isAvailable, syncOverlayStatus]);
 
   const openPermissionSettings = useCallback(async () => {
     if (!isAvailable) {
@@ -153,18 +175,10 @@ export function useOverlayControl(): UseOverlayControlResult {
         await requestNotificationPermissionIfNeeded();
 
         const trimmedGameName = gameName.trim();
-        const started = isGameFpsModeEnabled
-          ? await requestScreenCaptureAndStartOverlay(trimmedGameName)
-          : await startOverlay(trimmedGameName);
-
+        const started = await startOverlay(trimmedGameName);
         setIsRunning(started);
-
         if (!started) {
-          setOverlayError(
-            isGameFpsModeEnabled
-              ? STRINGS.dashboard.overlayCaptureCancelled
-              : STRINGS.dashboard.overlayStartError,
-          );
+          setOverlayError(STRINGS.dashboard.overlayStartError);
         }
       } catch {
         setOverlayError(STRINGS.dashboard.overlayStartError);
@@ -172,7 +186,7 @@ export function useOverlayControl(): UseOverlayControlResult {
         setIsToggling(false);
       }
     },
-    [isAvailable, isGameFpsModeEnabled, isToggling, openPermissionSettings],
+    [isAvailable, isToggling, openPermissionSettings],
   );
 
   return {
@@ -180,9 +194,9 @@ export function useOverlayControl(): UseOverlayControlResult {
     hasPermission,
     isRunning,
     isToggling,
-    isGameFpsModeEnabled,
+    fpsAccess,
     overlayError,
-    setIsGameFpsModeEnabled,
+    requestAccess,
     openPermissionSettings,
     toggleOverlay,
   };

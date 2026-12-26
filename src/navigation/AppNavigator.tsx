@@ -6,13 +6,14 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STRINGS } from '../config/strings';
 import {
-  BORDER_RADII,
   COLORS,
   FONT_SIZES,
   LAYOUT,
   SPACING,
 } from '../config/theme';
 import { useAuth } from '../context/AuthContext';
+import AnalyticsScreen from '../screens/AnalyticsScreen';
+import SettingsScreen from '../screens/SettingsScreen';
 import DashboardScreen from '../screens/DashboardScreen';
 import LoginScreen from '../screens/LoginScreen';
 import SessionDetailScreen from '../screens/SessionDetailScreen';
@@ -36,7 +37,7 @@ const APP_NAVIGATION_THEME = {
     card: COLORS.surface,
     text: COLORS.textPrimary,
     border: COLORS.border,
-    primary: COLORS.primary,
+    primary: COLORS.accent,
   },
 };
 
@@ -44,21 +45,20 @@ interface TabIconProps {
   focused: boolean;
 }
 
-function renderDashboardIcon({ focused }: TabIconProps) {
-  return (
-    <View style={[styles.tabIconPill, focused && styles.tabIconPillFocused]}>
-      <Text style={[styles.tabIcon, focused && styles.tabIconFocused]}>◉</Text>
-    </View>
-  );
+function tabIcon(symbol: string) {
+  return function TabIcon({ focused }: TabIconProps) {
+    return (
+      <Text style={[styles.tabIcon, focused && styles.tabIconFocused]}>
+        {symbol}
+      </Text>
+    );
+  };
 }
 
-function renderSessionsIcon({ focused }: TabIconProps) {
-  return (
-    <View style={[styles.tabIconPill, focused && styles.tabIconPillFocused]}>
-      <Text style={[styles.tabIcon, focused && styles.tabIconFocused]}>☰</Text>
-    </View>
-  );
-}
+const renderDashboardIcon = tabIcon('⌂');
+const renderSessionsIcon = tabIcon('▤');
+const renderAnalyticsIcon = tabIcon('▥');
+const renderSettingsIcon = tabIcon('⚙︎');
 
 function MainTabNavigator() {
   const insets = useSafeAreaInsets();
@@ -100,6 +100,16 @@ function MainTabNavigator() {
           tabBarIcon: renderSessionsIcon,
         }}
       />
+      <Tab.Screen
+        name={ROUTES.ANALYTICS}
+        component={AnalyticsScreen}
+        options={{ title: STRINGS.tabs.analytics, tabBarIcon: renderAnalyticsIcon }}
+      />
+      <Tab.Screen
+        name={ROUTES.SETTINGS}
+        component={SettingsScreen}
+        options={{ title: STRINGS.tabs.settings, tabBarIcon: renderSettingsIcon }}
+      />
     </Tab.Navigator>
   );
 }
@@ -110,7 +120,7 @@ function AppNavigator() {
   if (isCheckingSession) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+        <ActivityIndicator size="large" color={COLORS.accent} />
         <Text style={styles.loadingText}>{STRINGS.app.checkingSession}</Text>
       </View>
     );
@@ -148,7 +158,7 @@ function AppNavigator() {
 
 const styles = StyleSheet.create({
   tabBar: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.background,
     borderTopColor: COLORS.border,
     borderTopWidth: 1,
     paddingTop: SPACING.sm,
@@ -157,16 +167,8 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.xs,
     fontWeight: '600',
   },
-  tabIconPill: {
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 2,
-    borderRadius: BORDER_RADII.full,
-  },
-  tabIconPillFocused: {
-    backgroundColor: COLORS.accentMuted,
-  },
   tabIcon: {
-    fontSize: FONT_SIZES.md,
+    fontSize: 23,
     color: COLORS.textMuted,
   },
   tabIconFocused: {

@@ -101,8 +101,8 @@ export function buildThreeTablePayload(
       levelLabel,
       formattedDate,
       session.durationSec,
-      session.avgFps,
-      session.droppedFrames,
+      session.avgFps > 0 ? session.avgFps : '',
+      session.avgFps > 0 ? session.droppedFrames : '',
       logText,
     ]);
 
@@ -113,8 +113,8 @@ export function buildThreeTablePayload(
       session.durationSec,
       nextCumulativeTime,
       nextFailCount,
-      session.avgFps,
-      session.droppedFrames,
+      session.avgFps > 0 ? session.avgFps : '',
+      session.avgFps > 0 ? session.droppedFrames : '',
       logText,
     ]);
   }
